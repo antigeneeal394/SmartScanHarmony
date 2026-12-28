@@ -21,7 +21,10 @@ const filesToCompile = [
   'core/ImageProcessor.ets',
   'core/PdfGenerator.ets',
   'core/IdCardComposer.ets',
-  'core/OcrFormatter.ets'
+  'core/OcrFormatter.ets',
+  'core/PageAnnotator.ets',
+  'core/BookSplitter.ets',
+  'core/LongImageStitcher.ets'
 ];
 
 const tsSrcDir = path.join(OUT_DIR, 'src');
@@ -64,6 +67,9 @@ const { ImageProcessor } = await import(path.join(OUT_DIR, 'dist/core/ImageProce
 const { PdfGenerator } = await import(path.join(OUT_DIR, 'dist/core/PdfGenerator.js'));
 const { IdCardComposer } = await import(path.join(OUT_DIR, 'dist/core/IdCardComposer.js'));
 const { OcrFormatter } = await import(path.join(OUT_DIR, 'dist/core/OcrFormatter.js'));
+const { BrushToolType, PageAnnotator } = await import(path.join(OUT_DIR, 'dist/core/PageAnnotator.js'));
+const { BookSplitter } = await import(path.join(OUT_DIR, 'dist/core/BookSplitter.js'));
+const { LongImageStitcher } = await import(path.join(OUT_DIR, 'dist/core/LongImageStitcher.js'));
 const { PdfPageSize, ScanFilterType } = await import(path.join(OUT_DIR, 'dist/model/ScanModels.js'));
 
 let passed = 0;
@@ -295,6 +301,175 @@ test('OcrFormatter merges wrapped lines, counts CJK, extracts entities, exports 
   const md = OcrFormatter.toMarkdown('会议纪要', [cleaned, '']);
   assert.ok(md.includes('# 会议纪要'));
   assert.ok(md.includes('## 第 2 页'));
+});
+
+test('OcrFormatter.suggestTitle skips page numbers/dates and cleans illegal filename characters', () => {
+  const raw = '第 1 页\n2026-12-28\n1. 房屋租赁合同（2026版）: 甲方/乙方？\n详细条款正文内容很长很长...';
+  const title = OcrFormatter.suggestTitle(raw, 24);
+  assert.equal(title, '房屋租赁合同（2026版） 甲方 乙方');
+  assert.equal(OcrFormatter.suggestTitle('Page 2\n2026/01/02\n   '), '');
+});
+
+test('ImageProcessor.adjustBrightnessContrast is zero-copy at (0,0) and shifts luminance/contrast accurately', () => {
+  const w = 10;
+  const h = 10;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const v = i % 2 === 0 ? 90 : 170;
+    data[i * 4] = v;
+    data[i * 4 + 1] = v;
+    data[i * 4 + 2] = v;
+    data[i * 4 + 3] = 255;
+  }
+  const src = { data, width: w, height: h };
+  assert.equal(ImageProcessor.adjustBrightnessContrast(src, 0, 0), src);
+
+  const brighter = ImageProcessor.adjustBrightnessContrast(src, 25, 0);
+  assert.ok(brighter.data[0] > 90 + 30 && brighter.data[4] > 170 + 30);
+
+  const higherContrast = ImageProcessor.adjustBrightnessContrast(src, 0, 30);
+  assert.ok(higherContrast.data[0] < 90, `dark pixel should darken: ${higherContrast.data[0]}`);
+  assert.ok(higherContrast.data[4] > 170, `light pixel should brighten: ${higherContrast.data[4]}`);
+});
+
+test('PageAnnotator renders cleanup erase (paper color), permanent mosaic, and handwritten signature', () => {
+  const w = 120;
+  const h = 120;
+  const data = new Uint8ClampedArray(w * h * 4);
+  // Warm cream paper (240, 232, 214) with a dark stain at top-left (20..36) and checkerboard text at bottom-left
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (x >= 22 && x <= 34 && y >= 22 && y <= 34) {
+        data[idx] = 20;
+        data[idx + 1] = 20;
+        data[idx + 2] = 20;
+      } else if (x >= 16 && x <= 48 && y >= 76 && y <= 104) {
+        const dark = ((x + y) % 2) === 0;
+        data[idx] = dark ? 10 : 250;
+        data[idx + 1] = dark ? 10 : 250;
+        data[idx + 2] = dark ? 10 : 250;
+      } else {
+        data[idx] = 240;
+        data[idx + 1] = 232;
+        data[idx + 2] = 214;
+      }
+      data[idx + 3] = 255;
+    }
+  }
+  assert.deepEqual(PageAnnotator.parseHexColor('#1D4ED8'), [29, 78, 216]);
+  assert.deepEqual(PageAnnotator.parseHexColor('bad'), [17, 24, 39]);
+
+  const out = PageAnnotator.applyAnnotations(
+    { data, width: w, height: h },
+    [
+      // Erase stain at (28/120, 28/120)
+      { tool: BrushToolType.ERASE_CLEANUP, points: [{ x: 28 / 120, y: 28 / 120 }], radiusRatio: 0.08 },
+      // Mosaic checkerboard at (32/120, 90/120)
+      { tool: BrushToolType.MOSAIC, points: [{ x: 24 / 120, y: 90 / 120 }, { x: 40 / 120, y: 90 / 120 }], radiusRatio: 0.08 }
+    ],
+    [
+      // Blue signature at right side (center 0.78, 0.50)
+      {
+        strokes: [{ points: [{ x: 0.05, y: 0.5 }, { x: 0.95, y: 0.5 }] }],
+        centerX: 0.78,
+        centerY: 0.5,
+        widthRatio: 0.3,
+        aspectRatio: 2.0,
+        r: 29,
+        g: 78,
+        b: 216,
+        strokeWidthRatio: 0.14
+      }
+    ]
+  );
+
+  // 1) Stain center should now match surrounding warm paper tone (~240, 232, 214), not dark 20
+  const stainIdx = (28 * w + 28) * 4;
+  assert.ok(out.data[stainIdx] > 220 && out.data[stainIdx + 2] > 195 && out.data[stainIdx] > out.data[stainIdx + 2],
+    `erased pixel should match warm paper: rgb(${out.data[stainIdx]},${out.data[stainIdx + 1]},${out.data[stainIdx + 2]})`);
+
+  // 2) Mosaic center checkerboard (10 vs 250) should collapse to uniform mid-gray (~130)
+  const m1 = (90 * w + 32) * 4;
+  const m2 = (90 * w + 33) * 4;
+  assert.equal(out.data[m1], out.data[m2], 'adjacent pixels inside mosaic block must be identical');
+  assert.ok(out.data[m1] > 90 && out.data[m1] < 170, `mosaic average unexpected: ${out.data[m1]}`);
+
+  // 3) Signature center pixel should be strongly blue ink
+  const sigIdx = (60 * w + 94) * 4;
+  assert.ok(out.data[sigIdx + 2] > 180 && out.data[sigIdx] < 80,
+    `signature ink expected blue, got rgb(${out.data[sigIdx]},${out.data[sigIdx + 1]},${out.data[sigIdx + 2]})`);
+
+  // 4) Untouched corner (5, 5) remains exact warm paper
+  const cornerIdx = (5 * w + 5) * 4;
+  assert.equal(out.data[cornerIdx], 240);
+  assert.equal(out.data[cornerIdx + 1], 232);
+  assert.equal(out.data[cornerIdx + 2], 214);
+});
+
+test('BookSplitter detects off-center spine gutter and splits spread with spine shadow lifting', () => {
+  const w = 200;
+  const h = 120;
+  const data = new Uint8ClampedArray(w * h * 4);
+  const gutterX = 86; // 0.43 * 200
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dist = Math.abs(x - gutterX);
+      // Spine shadow valley around x = 86
+      const lum = dist < 12 ? Math.round(110 + (dist / 12) * 125) : 235;
+      const idx = (y * w + x) * 4;
+      data[idx] = lum;
+      data[idx + 1] = lum;
+      data[idx + 2] = lum;
+      data[idx + 3] = 255;
+    }
+  }
+  const src = { data, width: w, height: h };
+  const ratio = BookSplitter.detectGutterRatio(src);
+  assert.ok(Math.abs(ratio - 0.43) < 0.03, `detected gutter ratio=${ratio}, expected ~0.43`);
+
+  const halves = BookSplitter.splitSpread(src, ratio, ScanFilterType.ORIGINAL, true);
+  assert.equal(halves.length, 2);
+  assert.equal(halves[0].width + halves[1].width, w);
+  assert.equal(halves[0].height, h);
+  assert.equal(halves[1].height, h);
+
+  // Spine edge on right half (x=0) should be visibly brighter than raw 110 after shadow lifting
+  const liftedVal = halves[1].data[(60 * halves[1].width + 0) * 4];
+  assert.ok(liftedVal > 145, `spine shadow should be lifted, got ${liftedVal}`);
+});
+
+test('LongImageStitcher stitches multi-aspect pages vertically and enforces OOM height guard', () => {
+  const makeSolid = (w, h, r, g, b) => {
+    const d = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      d[i * 4] = r;
+      d[i * 4 + 1] = g;
+      d[i * 4 + 2] = b;
+      d[i * 4 + 3] = 255;
+    }
+    return { data: d, width: w, height: h };
+  };
+
+  const p1 = makeSolid(100, 150, 220, 40, 40);
+  const p2 = makeSolid(200, 100, 40, 200, 80);
+  const stitched = LongImageStitcher.stitchVertical([p1, p2], 200, 10);
+  // p1 scaled to width 200 -> height 300; p2 scaled to width 200 -> height 100; gap = 10 -> total 410
+  assert.equal(stitched.width, 200);
+  assert.equal(stitched.height, 410);
+  // Top page red, gap gray (236,239,244), bottom page green
+  assert.equal(stitched.data[(10 * 200 + 10) * 4], 220);
+  assert.equal(stitched.data[(305 * 200 + 10) * 4], 236);
+  assert.equal(stitched.data[(320 * 200 + 10) * 4 + 1], 200);
+
+  // OOM guard test: 15 tall pages should stay <= 10000px total height
+  const many = [];
+  for (let i = 0; i < 15; i++) {
+    many.push(makeSolid(100, 140, 200, 200, 200));
+  }
+  const guarded = LongImageStitcher.stitchVertical(many, 1080, 16);
+  assert.ok(guarded.height <= 10000, `stitched height ${guarded.height} exceeded OOM guard`);
+  assert.ok(guarded.width < 1080, `width should scale down under OOM guard, got ${guarded.width}`);
 });
 
 console.log(`\nALL ${passed} CORE ENGINE TESTS PASSED (strict TypeScript + runtime verified).`);

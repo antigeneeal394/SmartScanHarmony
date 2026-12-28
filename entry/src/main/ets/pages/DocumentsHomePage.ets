@@ -21,6 +21,7 @@ import { Logger } from '../common/Logger';
 export struct DocumentsHomePage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
+  @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
   @StorageProp(StorageKey.WINDOW_WIDTH_VP) windowWidthVp: number = 390;
   @StorageProp(StorageKey.DOCS_VERSION) @Watch('refreshList') docsVersion: number = 0;
 
@@ -38,6 +39,7 @@ export struct DocumentsHomePage {
   @State activeDoc: ScanDocument | null = null;
   @State showRenameSheet: boolean = false;
   @State renameInput: string = '';
+  @State suggestedRenameTitle: string = '';
   @State showNewFolderSheet: boolean = false;
   @State newFolderInput: string = '';
 
@@ -237,20 +239,26 @@ export struct DocumentsHomePage {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .padding({ bottom: 4 })
 
-      this.sheetActionRow('✏️', '重命名文档', $r('app.color.ink_primary'), () => {
+      this.sheetActionRow($r('sys.symbol.square_and_pencil'), '重命名文档', $r('app.color.ink_primary'), () => {
         this.showMoreSheet = false;
         if (this.activeDoc !== null) {
           this.renameInput = this.activeDoc.title;
+          this.suggestedRenameTitle = DocumentRepository.getInstance().getSuggestedTitleForDocument(this.activeDoc.id);
           this.showRenameSheet = true;
         }
       })
 
-      this.sheetActionRow('⭐', this.activeDoc !== null && this.activeDoc.isStarred ? '取消星标收藏' : '设为星标收藏', $r('app.color.ink_primary'), async () => {
-        this.showMoreSheet = false;
-        if (this.activeDoc !== null) {
-          await DocumentRepository.getInstance().toggleStar(this.activeDoc.id);
+      this.sheetActionRow(
+        this.activeDoc !== null && this.activeDoc.isStarred ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
+        this.activeDoc !== null && this.activeDoc.isStarred ? '取消星标收藏' : '设为星标收藏',
+        $r('app.color.ink_primary'),
+        async () => {
+          this.showMoreSheet = false;
+          if (this.activeDoc !== null) {
+            await DocumentRepository.getInstance().toggleStar(this.activeDoc.id);
+          }
         }
-      })
+      )
 
       Column({ space: 8 }) {
         Text('移动到文件夹')
@@ -293,7 +301,7 @@ export struct DocumentsHomePage {
       .borderRadius(12)
       .backgroundColor($r('app.color.surface_card'))
 
-      this.sheetActionRow('🗑️', '删除文档', $r('app.color.danger'), () => {
+      this.sheetActionRow($r('sys.symbol.trash'), '删除文档', $r('app.color.danger'), () => {
         this.showMoreSheet = false;
         if (this.activeDoc !== null) {
           // 破坏性操作需二次确认（HarmonyOS 设计规范：危险操作确认）
@@ -302,13 +310,15 @@ export struct DocumentsHomePage {
       })
     }
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: 28 })
+    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   @Builder
-  private sheetActionRow(icon: string, label: string, color: ResourceColor, onTap: () => void) {
+  private sheetActionRow(icon: Resource, label: string, color: ResourceColor, onTap: () => void) {
     Row({ space: 12 }) {
-      Text(icon).fontSize(18)
+      SymbolGlyph(icon)
+        .fontSize(18)
+        .fontColor([color])
       Text(label)
         .fontSize(15)
         .fontColor(color)
@@ -319,6 +329,7 @@ export struct DocumentsHomePage {
     .padding({ left: 14, right: 14 })
     .borderRadius(12)
     .backgroundColor($r('app.color.surface_card'))
+    .accessibilityText(label)
     .onClick(() => {
       onTap();
     })
@@ -340,6 +351,28 @@ export struct DocumentsHomePage {
         .onChange((val: string) => {
           this.renameInput = val;
         })
+
+      if (this.suggestedRenameTitle.length > 0 && this.suggestedRenameTitle !== this.renameInput.trim()) {
+        Row({ space: 8 }) {
+          Text('推荐：')
+            .fontSize(12)
+            .fontColor($r('app.color.ink_tertiary'))
+          Text(this.suggestedRenameTitle)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .borderRadius(10)
+        .backgroundColor($r('app.color.brand_primary_soft'))
+        .onClick(() => {
+          this.renameInput = this.suggestedRenameTitle;
+        })
+      }
 
       Row({ space: 12 }) {
         Button('取消')
@@ -369,7 +402,7 @@ export struct DocumentsHomePage {
       .width('100%')
     }
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: 28 })
+    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   @Builder
@@ -418,7 +451,7 @@ export struct DocumentsHomePage {
       .width('100%')
     }
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: 28 })
+    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   build() {
@@ -439,11 +472,15 @@ export struct DocumentsHomePage {
         Blank()
 
         Row({ space: 8 }) {
-          // 图标按钮热区 ≥ 40vp，并提供无障碍朗读文本（HarmonyOS 无障碍设计规范）
+          // 图标按钮热区 ≥ 40vp，统一采用 HarmonyOS SymbolGlyph 并提供无障碍朗读文本
           Row() {
-            Text(this.layoutMode === ViewLayoutMode.GRID ? '☰' : '⊞')
+            SymbolGlyph(
+              this.layoutMode === ViewLayoutMode.GRID
+                ? $r('sys.symbol.rectangle_split_3x1')
+                : $r('sys.symbol.dot_grid_2x2')
+            )
               .fontSize(18)
-              .fontColor($r('app.color.ink_primary'))
+              .fontColor([$r('app.color.ink_primary')])
           }
           .width(40)
           .height(40)
@@ -456,9 +493,9 @@ export struct DocumentsHomePage {
           })
 
           Row() {
-            Text('⇅')
+            SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
               .fontSize(18)
-              .fontColor($r('app.color.ink_primary'))
+              .fontColor([$r('app.color.ink_primary')])
           }
           .width(40)
           .height(40)
@@ -488,8 +525,13 @@ export struct DocumentsHomePage {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: Math.max(12, this.topInsetVp + 8), bottom: 10 })
+      .bindSheet($$this.showMoreSheet, this.docMoreSheet(), {
+        detents: [SheetSize.FIT_CONTENT],
+        dragBar: true,
+        backgroundColor: $r('app.color.surface_page')
+      })
 
-      // Search box (searches title & OCR extracted text!)
+      // Search box (searches title & OCR extracted text!) - 独立节点绑定重命名面板
       Row() {
         Search({ value: this.keyword, placeholder: '搜索文档标题或 OCR 正文内容' })
           .width('100%')
@@ -503,8 +545,13 @@ export struct DocumentsHomePage {
       }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 10 })
+      .bindSheet($$this.showRenameSheet, this.renameSheet(), {
+        detents: [SheetSize.FIT_CONTENT],
+        dragBar: true,
+        backgroundColor: $r('app.color.surface_page')
+      })
 
-      // Folder filter strip
+      // Folder filter strip - 独立节点绑定新建文件夹面板
       Scroll() {
         Row({ space: 8 }) {
           this.folderChip(FolderId.ALL, '全部')
@@ -529,6 +576,11 @@ export struct DocumentsHomePage {
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .width('100%')
+      .bindSheet($$this.showNewFolderSheet, this.newFolderSheet(), {
+        detents: [SheetSize.FIT_CONTENT],
+        dragBar: true,
+        backgroundColor: $r('app.color.surface_page')
+      })
 
       // Document list / grid
       if (this.docCount === 0) {
@@ -538,7 +590,7 @@ export struct DocumentsHomePage {
             title: this.keyword.length > 0 ? '未找到匹配文档' : '还没有扫描记录',
             subtitle: this.keyword.length > 0
               ? '换个关键词试试，或清除筛选查看全部文档'
-              : '支持 AI 边缘识别、透视矫正、6 种高清滤镜、离线 OCR 与 PDF 导出',
+              : '支持 AI 边缘识别、透视矫正、签字打码、离线 OCR 与 PDF 压缩导出',
             actionLabel: this.keyword.length > 0 ? '清除搜索' : '开始扫描',
             onAction: () => {
               if (this.keyword.length > 0) {
@@ -614,20 +666,5 @@ export struct DocumentsHomePage {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface_page'))
-    .bindSheet($$this.showMoreSheet, this.docMoreSheet(), {
-      detents: [SheetSize.FIT_CONTENT],
-      dragBar: true,
-      backgroundColor: $r('app.color.surface_page')
-    })
-    .bindSheet($$this.showRenameSheet, this.renameSheet(), {
-      detents: [SheetSize.FIT_CONTENT],
-      dragBar: true,
-      backgroundColor: $r('app.color.surface_page')
-    })
-    .bindSheet($$this.showNewFolderSheet, this.newFolderSheet(), {
-      detents: [SheetSize.FIT_CONTENT],
-      dragBar: true,
-      backgroundColor: $r('app.color.surface_page')
-    })
   }
 }

@@ -3,9 +3,11 @@ import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import {
+  BookSplitRouteParam,
   CropEnhanceRouteParam,
   DocumentDetailRouteParam,
   OcrResultRouteParam,
+  PageAnnotateRouteParam,
   PdfPreviewRouteParam,
   ScanLaunchMode,
   SmartScanRouteParam,
@@ -23,6 +25,8 @@ import { OcrResultPage } from './OcrResultPage';
 import { IdCardScanPage } from './IdCardScanPage';
 import { PdfPreviewPage } from './PdfPreviewPage';
 import { PrivacyPolicyPage } from './PrivacyPolicyPage';
+import { PageAnnotatePage } from './PageAnnotatePage';
+import { BookSplitPage } from './BookSplitPage';
 import { PrivacyAgreementDialog } from '../components/PrivacyAgreementDialog';
 
 @Entry
@@ -164,31 +168,32 @@ struct Index {
       PdfPreviewPage({ routeParam: param as PdfPreviewRouteParam })
     } else if (name === RouteName.PRIVACY_POLICY) {
       PrivacyPolicyPage()
+    } else if (name === RouteName.PAGE_ANNOTATE) {
+      PageAnnotatePage({ routeParam: param as PageAnnotateRouteParam })
+    } else if (name === RouteName.BOOK_SPLIT) {
+      BookSplitPage({ routeParam: param as BookSplitRouteParam })
     }
   }
 
   @Builder
   private quickScanSheetBuilder() {
     Column({ space: 12 }) {
-      Text('选择扫描方式')
+      Text('新建扫描')
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.ink_primary'))
         .width('100%')
         .padding({ top: 4 })
 
-      this.quickActionItem($r('sys.symbol.camera'), '智能拍文档', '调用系统 AI 边缘检测、自动拍与去畸变', $r('app.color.brand_primary'), () => {
+      this.quickActionItem($r('sys.symbol.camera'), 'AI 拍照扫描', '自动识别纸张边缘、去畸变与多页连拍', $r('app.color.brand_primary'), () => {
         this.openAiScanner(ScanLaunchMode.DOCUMENT);
       })
-      this.quickActionItem($r('sys.symbol.picture'), '从相册导入并矫正', '支持批量选择图片、手动四点透视裁剪与滤镜增强', $r('app.color.brand_accent'), () => {
+      this.quickActionItem($r('sys.symbol.picture'), '从相册导入', '批量选图、四点透视矫正与滤镜微调', $r('app.color.brand_accent'), () => {
         this.importFromGallery();
       })
-      this.quickActionItem($r('sys.symbol.person_crop_circle_fill'), '证件正反面合成', '身份证/驾驶证 1:1 比例拼版至 A4 并支持防盗水印', $r('app.color.badge_id'), () => {
+      this.quickActionItem($r('sys.symbol.person_crop_circle_fill'), '证件 1:1 合成', '身份证正反面拼版至 A4 并支持防盗水印', $r('app.color.badge_id'), () => {
         this.showQuickScanSheet = false;
         this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
-      })
-      this.quickActionItem($r('sys.symbol.doc_plaintext'), '智能提取表格', '识别纸质表格并直接导出 Excel（Vision Kit）', $r('app.color.badge_sheet'), () => {
-        this.openAiScanner(ScanLaunchMode.SHEET);
       })
     }
     .width('100%')

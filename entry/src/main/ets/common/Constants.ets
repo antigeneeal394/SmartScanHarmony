@@ -14,6 +14,8 @@ export class RouteName {
   public static readonly ID_CARD_SCAN: string = 'IdCardScanPage';
   public static readonly PDF_PREVIEW: string = 'PdfPreviewPage';
   public static readonly PRIVACY_POLICY: string = 'PrivacyPolicyPage';
+  public static readonly PAGE_ANNOTATE: string = 'PageAnnotatePage';
+  public static readonly BOOK_SPLIT: string = 'BookSplitPage';
 }
 
 export class FolderId {
@@ -31,6 +33,7 @@ export class AppConstants {
   public static readonly PREF_KEY_FOLDERS: string = 'folders_json';
   public static readonly PREF_KEY_SETTINGS: string = 'settings_json';
   public static readonly PREF_KEY_PRIVACY_VERSION: string = 'privacy_agreed_version';
+  public static readonly PREF_KEY_SIGNATURES: string = 'saved_signatures_json';
   /** 隐私政策版本号：政策内容更新时 +1，已同意旧版本的用户会被重新询问。 */
   public static readonly PRIVACY_POLICY_VERSION: number = 2; // v2：新增碰一碰分享说明
   public static readonly MAX_PROCESSING_SIDE: number = 1800;
@@ -44,4 +47,5 @@ export class AppConstants {
   public static readonly EXPORTS_DIR: string = 'exports';
   public static readonly WIDE_BREAKPOINT_VP: number = 600;
   public static readonly MAX_BATCH_IMPORT: number = 12;
+  public static readonly MAX_SAVED_SIGNATURES: number = 5;
 }

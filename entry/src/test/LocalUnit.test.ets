@@ -3,6 +3,9 @@ import { EdgeDetector } from '../main/ets/core/EdgeDetector';
 import { ImageProcessor, RgbaImage } from '../main/ets/core/ImageProcessor';
 import { PdfGenerator } from '../main/ets/core/PdfGenerator';
 import { OcrFormatter } from '../main/ets/core/OcrFormatter';
+import { BrushToolType, PageAnnotator } from '../main/ets/core/PageAnnotator';
+import { BookSplitter } from '../main/ets/core/BookSplitter';
+import { LongImageStitcher } from '../main/ets/core/LongImageStitcher';
 import { PdfPageSize, ScanFilterType } from '../main/ets/model/ScanModels';
 
 export default function localUnitTest(): void {
@@ -44,18 +47,21 @@ export default function localUnitTest(): void {
       expect(rot.data[0]).assertEqual(50);
     });
 
-    it('applies adaptive black-white filter cleanly', 0, () => {
+    it('applies adaptive black-white filter and brightness/contrast cleanly', 0, () => {
       const w: number = 40;
       const h: number = 40;
       const data: Uint8ClampedArray = new Uint8ClampedArray(w * h * 4);
       for (let i = 0; i < data.length; i += 4) {
-        data[i] = 240;
-        data[i + 1] = 240;
-        data[i + 2] = 240;
+        data[i] = 200;
+        data[i + 1] = 200;
+        data[i + 2] = 200;
         data[i + 3] = 255;
       }
-      const out = ImageProcessor.applyFilter({ data, width: w, height: h }, ScanFilterType.BLACK_WHITE);
+      const src: RgbaImage = { data, width: w, height: h };
+      const out = ImageProcessor.applyFilter(src, ScanFilterType.BLACK_WHITE);
       expect(out.data[0]).assertEqual(255);
+      const bright = ImageProcessor.adjustBrightnessContrast(src, 20, 0);
+      expect(bright.data[0] > 220).assertTrue();
     });
 
     it('generates valid PDF 1.4 header and trailer', 0, () => {
@@ -74,13 +80,57 @@ export default function localUnitTest(): void {
       expect(pdf[3]).assertEqual(0x46); // F
     });
 
-    it('formats OCR paragraphs and extracts entities', 0, () => {
-      const raw: string = '你好世界\n欢迎使用智扫扫描。\n联系电话 13812345678\n邮箱 test@example.com';
+    it('formats OCR paragraphs, extracts entities, and suggests clean title', 0, () => {
+      const raw: string = '第 1 页\n2026-12-28\n1. 会议纪要：研发评审\n你好世界\n欢迎使用智扫扫描。\n联系电话 13812345678\n邮箱 test@example.com';
       const cleaned = OcrFormatter.cleanAndFormat(raw);
       expect(cleaned.includes('你好世界欢迎使用智扫扫描。')).assertTrue();
       const entities = OcrFormatter.extractEntities(cleaned);
       expect(entities.phones.length).assertEqual(1);
       expect(entities.emails.length).assertEqual(1);
+      expect(OcrFormatter.suggestTitle(raw)).assertEqual('会议纪要：研发评审');
+    });
+
+    it('annotates page with signature, cleanup eraser, and mosaic', 0, () => {
+      const w: number = 60;
+      const h: number = 60;
+      const data: Uint8ClampedArray = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < data.length; i += 4) {
+        data[i] = 240;
+        data[i + 1] = 240;
+        data[i + 2] = 240;
+        data[i + 3] = 255;
+      }
+      const out = PageAnnotator.applyAnnotations(
+        { data, width: w, height: h },
+        [{ tool: BrushToolType.ERASE_CLEANUP, points: [{ x: 0.2, y: 0.2 }], radiusRatio: 0.05 }],
+        [{
+          strokes: [{ points: [{ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }] }],
+          centerX: 0.5,
+          centerY: 0.5,
+          widthRatio: 0.4,
+          aspectRatio: 2.0,
+          r: 20,
+          g: 20,
+          b: 20,
+          strokeWidthRatio: 0.15
+        }]
+      );
+      const centerIdx: number = (30 * w + 30) * 4;
+      expect(out.data[centerIdx] < 80).assertTrue();
+    });
+
+    it('splits book spread and stitches vertical long image', 0, () => {
+      const w: number = 80;
+      const h: number = 40;
+      const data: Uint8ClampedArray = new Uint8ClampedArray(w * h * 4);
+      data.fill(230);
+      const halves: RgbaImage[] = BookSplitter.splitSpread({ data, width: w, height: h }, 0.5, ScanFilterType.ORIGINAL, false);
+      expect(halves.length).assertEqual(2);
+      expect(halves[0].width + halves[1].width).assertEqual(w);
+
+      const stitched: RgbaImage = LongImageStitcher.stitchVertical(halves, 100, 10);
+      expect(stitched.width).assertEqual(100);
+      expect(stitched.height).assertEqual(210);
     });
   });
 }

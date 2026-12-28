@@ -24,13 +24,15 @@ interface DraftPageItem {
   corners: QuadCorners;
   rotation: number;
   filter: ScanFilterType;
+  brightness: number;
+  contrast: number;
   naturalWidth: number;
   naturalHeight: number;
 }
 
 /**
- * Interactive 4-point perspective crop, rotation, and 6-mode filter enhancement editor.
- * Supports both single-page re-editing and batch gallery import.
+ * Interactive 4-point perspective crop, rotation, 6-mode filter enhancement,
+ * and manual brightness/contrast fine-tuning editor.
  */
 @Component
 export struct CropEnhancePage {
@@ -50,6 +52,7 @@ export struct CropEnhancePage {
    * UI 只依赖 draftCount 与 active* 系列状态变量。
    */
   private drafts: DraftPageItem[] = [];
+  private tuneTimer: number = -1;
   @State draftCount: number = 0;
   @State currentIndex: number = 0;
   /** 用户是否做过任何编辑（用于返回时的放弃确认）。 */
@@ -58,6 +61,9 @@ export struct CropEnhancePage {
   @State activeCorners: QuadCorners = createDefaultCorners();
   @State activeFilter: ScanFilterType = ScanFilterType.ENHANCED;
   @State activeRotation: number = 0;
+  @State activeBrightness: number = 0;
+  @State activeContrast: number = 0;
+  @State showTunePanel: boolean = false;
   @State activeImgW: number = 1000;
   @State activeImgH: number = 1400;
   @State previewPixelMap: image.PixelMap | null = null;
@@ -69,6 +75,10 @@ export struct CropEnhancePage {
   }
 
   aboutToDisappear(): void {
+    if (this.tuneTimer !== -1) {
+      clearTimeout(this.tuneTimer);
+      this.tuneTimer = -1;
+    }
     this.releasePreview();
   }
 
@@ -97,6 +107,8 @@ export struct CropEnhancePage {
               corners: cloneCorners(p.corners),
               rotation: p.rotation,
               filter: p.filter,
+              brightness: 0,
+              contrast: 0,
               naturalWidth: p.width > 0 ? p.width : 1000,
               naturalHeight: p.height > 0 ? p.height : 1400
             });
@@ -111,6 +123,8 @@ export struct CropEnhancePage {
           corners: createDefaultCorners(),
           rotation: 0,
           filter: settings.defaultFilter,
+          brightness: 0,
+          contrast: 0,
           naturalWidth: 1000,
           naturalHeight: 1400
         });
@@ -152,6 +166,8 @@ export struct CropEnhancePage {
     this.activeCorners = cloneCorners(item.corners);
     this.activeFilter = item.filter;
     this.activeRotation = item.rotation;
+    this.activeBrightness = item.brightness;
+    this.activeContrast = item.contrast;
     this.activeImgW = item.naturalWidth;
     this.activeImgH = item.naturalHeight;
   }
@@ -161,13 +177,30 @@ export struct CropEnhancePage {
       return;
     }
     const item = this.drafts[this.currentIndex];
-    if (item.rotation !== this.activeRotation || item.filter !== this.activeFilter ||
-      JSON.stringify(item.corners) !== JSON.stringify(this.activeCorners)) {
+    if (
+      item.rotation !== this.activeRotation ||
+      item.filter !== this.activeFilter ||
+      item.brightness !== this.activeBrightness ||
+      item.contrast !== this.activeContrast ||
+      JSON.stringify(item.corners) !== JSON.stringify(this.activeCorners)
+    ) {
       this.dirty = true;
     }
     item.corners = cloneCorners(this.activeCorners);
     item.filter = this.activeFilter;
     item.rotation = this.activeRotation;
+    item.brightness = this.activeBrightness;
+    item.contrast = this.activeContrast;
+  }
+
+  private scheduleTunePreview(): void {
+    if (this.tuneTimer !== -1) {
+      clearTimeout(this.tuneTimer);
+    }
+    this.tuneTimer = setTimeout(() => {
+      this.tuneTimer = -1;
+      this.refreshFilterPreview();
+    }, 180);
   }
 
   private async switchPage(nextIdx: number): Promise<void> {
@@ -214,7 +247,9 @@ export struct CropEnhancePage {
         item.originalPath,
         item.corners,
         item.rotation,
-        item.filter
+        item.filter,
+        item.brightness,
+        item.contrast
       );
       this.releasePreview();
       this.previewPixelMap = nextPm;
@@ -244,8 +279,10 @@ export struct CropEnhancePage {
     this.commitActiveToDraft();
     for (let i = 0; i < this.drafts.length; i++) {
       this.drafts[i].filter = this.activeFilter;
+      this.drafts[i].brightness = this.activeBrightness;
+      this.drafts[i].contrast = this.activeContrast;
     }
-    promptAction.showToast({ message: `已将滤镜应用至全部 ${this.drafts.length} 页` });
+    promptAction.showToast({ message: `已将滤镜与微调应用至全部 ${this.drafts.length} 页` });
   }
 
   private async saveAndFinish(): Promise<void> {
@@ -268,7 +305,9 @@ export struct CropEnhancePage {
           d.corners,
           d.rotation,
           d.filter,
-          quality
+          quality,
+          d.brightness,
+          d.contrast
         );
         processedPages.push({
           id: this.routeParam.editingPageId.length > 0 && i === 0
@@ -484,20 +523,65 @@ export struct CropEnhancePage {
 
           if (this.stepMode === 0) {
             Row() {
-              this.toolIconAction('✨', '自动边缘', () => {
+              this.toolIconAction($r('sys.symbol.ai_edit'), '自动边缘', false, () => {
                 this.autoDetectCurrent();
               })
-              this.toolIconAction('⬜', '全图框选', () => {
+              this.toolIconAction($r('sys.symbol.square_fill_grid_2x2'), '全图框选', false, () => {
                 this.activeCorners = createDefaultCorners();
                 this.commitActiveToDraft();
               })
-              this.toolIconAction('↻', '旋转90°', () => {
+              this.toolIconAction($r('sys.symbol.repeat'), '旋转90°', false, () => {
                 this.rotateRight();
               })
             }
             .width('100%')
             .padding({ top: 6, bottom: 8 })
           } else {
+            if (this.showTunePanel) {
+              Column({ space: 6 }) {
+                Row({ space: 10 }) {
+                  Text(`亮度 ${this.activeBrightness > 0 ? '+' : ''}${this.activeBrightness}`)
+                    .fontSize(12)
+                    .fontColor($r('app.color.on_dark_secondary'))
+                    .width(64)
+                  Slider({ value: this.activeBrightness, min: -50, max: 50, step: 5 })
+                    .layoutWeight(1)
+                    .selectedColor($r('app.color.editor_accent'))
+                    .onChange((val: number) => {
+                      this.activeBrightness = Math.round(val);
+                      this.scheduleTunePreview();
+                    })
+                }
+                .width('100%')
+
+                Row({ space: 10 }) {
+                  Text(`对比 ${this.activeContrast > 0 ? '+' : ''}${this.activeContrast}`)
+                    .fontSize(12)
+                    .fontColor($r('app.color.on_dark_secondary'))
+                    .width(64)
+                  Slider({ value: this.activeContrast, min: -50, max: 50, step: 5 })
+                    .layoutWeight(1)
+                    .selectedColor($r('app.color.editor_accent'))
+                    .onChange((val: number) => {
+                      this.activeContrast = Math.round(val);
+                      this.scheduleTunePreview();
+                    })
+                  Text('归零')
+                    .fontSize(12)
+                    .fontColor($r('app.color.editor_accent'))
+                    .padding({ left: 6, right: 4, top: 4, bottom: 4 })
+                    .onClick(() => {
+                      this.activeBrightness = 0;
+                      this.activeContrast = 0;
+                      this.refreshFilterPreview();
+                    })
+                }
+                .width('100%')
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 4 })
+            }
+
             FilterStrip({
               selectedFilter: this.activeFilter,
               onSelect: (filter: ScanFilterType) => {
@@ -507,14 +591,22 @@ export struct CropEnhancePage {
             })
 
             Row() {
-              this.toolIconAction('✂️', '返回裁剪', () => {
+              this.toolIconAction($r('sys.symbol.ai_edit'), '返回裁剪', false, () => {
                 this.stepMode = 0;
               })
-              this.toolIconAction('↻', '旋转90°', () => {
+              this.toolIconAction(
+                $r('sys.symbol.exposure'),
+                '微调',
+                this.showTunePanel || this.activeBrightness !== 0 || this.activeContrast !== 0,
+                () => {
+                  this.showTunePanel = !this.showTunePanel;
+                }
+              )
+              this.toolIconAction($r('sys.symbol.repeat'), '旋转90°', false, () => {
                 this.rotateRight();
               })
               if (this.draftCount > 1) {
-                this.toolIconAction('📋', '应用全部', () => {
+                this.toolIconAction($r('sys.symbol.plus_square_on_square'), '应用全部', false, () => {
                   this.applyFilterToAll();
                 })
               }
@@ -536,10 +628,14 @@ export struct CropEnhancePage {
   }
 
   @Builder
-  private toolIconAction(icon: string, label: string, onTap: () => void) {
+  private toolIconAction(icon: Resource, label: string, active: boolean, onTap: () => void) {
     Column({ space: 4 }) {
-      Text(icon).fontSize(19).fontColor($r('app.color.on_dark_primary'))
-      Text(label).fontSize(12).fontColor($r('app.color.on_dark_secondary'))
+      SymbolGlyph(icon)
+        .fontSize(20)
+        .fontColor([active ? $r('app.color.editor_accent') : $r('app.color.on_dark_primary')])
+      Text(label)
+        .fontSize(12)
+        .fontColor(active ? $r('app.color.editor_accent') : $r('app.color.on_dark_secondary'))
     }
     .layoutWeight(1)
     .constraintSize({ minHeight: 48 })

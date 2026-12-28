@@ -30,6 +30,13 @@ export enum ViewLayoutMode {
   LIST = 'list'
 }
 
+/** PDF 导出体积/清晰度档位（对标 Adobe Scan / 扫描全能王压缩控制）。 */
+export enum PdfCompressionLevel {
+  HIGH = 'high',
+  STANDARD = 'standard',
+  COMPACT = 'compact'
+}
+
 export interface Point2D {
   x: number; // Normalized [0, 1] in image space
   y: number; // Normalized [0, 1] in image space
@@ -40,6 +47,21 @@ export interface QuadCorners {
   topRight: Point2D;
   bottomRight: Point2D;
   bottomLeft: Point2D;
+}
+
+/** 单条手写签名笔画（归一化 0..1 坐标）。 */
+export interface SignatureStroke {
+  points: Point2D[];
+}
+
+/** 本地保存的可复用手写签名（纯矢量笔画，体积小、任意缩放清晰）。 */
+export interface SavedSignature {
+  id: string;
+  name: string;
+  inkHex: string;
+  aspectRatio: number;
+  strokes: SignatureStroke[];
+  createdAt: number;
 }
 
 export interface ScanPage {
@@ -132,6 +154,17 @@ export interface PdfPreviewRouteParam {
   fileSizeBytes: number;
 }
 
+export interface PageAnnotateRouteParam {
+  docId: string;
+  pageId: string;
+  imagePath: string;
+}
+
+export interface BookSplitRouteParam {
+  imagePaths: string[];
+  targetDocId: string;
+}
+
 export function createDefaultCorners(): QuadCorners {
   return {
     topLeft: { x: 0.0, y: 0.0 },
@@ -217,6 +250,36 @@ export function getFilterLabel(filter: ScanFilterType): string {
     }
   }
   return '原图';
+}
+
+export function getCompressionLabel(level: PdfCompressionLevel): string {
+  if (level === PdfCompressionLevel.COMPACT) {
+    return '小体积';
+  }
+  if (level === PdfCompressionLevel.STANDARD) {
+    return '标准';
+  }
+  return '高清';
+}
+
+export function cloneSignature(src: SavedSignature): SavedSignature {
+  const strokes: SignatureStroke[] = [];
+  for (let i = 0; i < src.strokes.length; i++) {
+    const pts: Point2D[] = [];
+    const srcPts: Point2D[] = src.strokes[i].points;
+    for (let j = 0; j < srcPts.length; j++) {
+      pts.push({ x: srcPts[j].x, y: srcPts[j].y });
+    }
+    strokes.push({ points: pts });
+  }
+  return {
+    id: src.id,
+    name: src.name,
+    inkHex: src.inkHex,
+    aspectRatio: src.aspectRatio,
+    strokes: strokes,
+    createdAt: src.createdAt
+  };
 }
 
 export function generateId(prefix: string): string {

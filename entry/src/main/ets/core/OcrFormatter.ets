@@ -116,6 +116,64 @@ export class OcrFormatter {
     return parts.join('\n');
   }
 
+  /**
+   * 从 OCR 识别文本中自动提取适合作为文档标题的简洁短句（对标 Adobe Scan / Filex AI 智能命名）。
+   * 过滤页码、纯日期/纯数字与符号噪点，清理文件非法字符。
+   */
+  public static suggestTitle(text: string, maxLen: number = 24): string {
+    if (!text || text.trim().length === 0) {
+      return '';
+    }
+    const normalized: string = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines: string[] = normalized.split('\n');
+    const candidates: string[] = [];
+
+    for (let i = 0; i < lines.length && candidates.length < 6; i++) {
+      let line: string = lines[i].trim();
+      if (line.length === 0) {
+        continue;
+      }
+      // 去掉常见前缀序号 / 项目符号
+      line = line.replace(/^[#•·*\-—_=]+/, '').replace(/^\d+[.、)）]\s*/, '').trim();
+      // 去掉文件名非法字符与多余空格
+      line = line.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+      // 去掉首尾标点
+      line = line.replace(/^[，。；：、？！,!?;:.\-—]+|[，。；：、？！,!?;:.\-—]+$/g, '').trim();
+      if (line.length < 2) {
+        continue;
+      }
+      // 跳过纯页码（第1页 / Page 1 / 1/3 / - 2 -）
+      if (/^(第\s*\d+\s*页|page\s*\d+|\d+\s*[/\-]\s*\d+)$/i.test(line)) {
+        continue;
+      }
+      // 跳过纯数字、纯日期或纯符号行
+      if (/^[\d\s\-/.:年月日]+$/.test(line)) {
+        continue;
+      }
+      candidates.push(line);
+    }
+
+    if (candidates.length === 0) {
+      return '';
+    }
+
+    // 优先选取前 4 条中长度适中（<= 30 字）的标题行，否则回退首条有效文本
+    let chosen: string = candidates[0];
+    const limitCheck: number = Math.min(4, candidates.length);
+    for (let i = 0; i < limitCheck; i++) {
+      const c: string = candidates[i];
+      if (c.length >= 3 && c.length <= 30) {
+        chosen = c;
+        break;
+      }
+    }
+
+    if (chosen.length > maxLen) {
+      chosen = chosen.substring(0, maxLen).trim();
+    }
+    return chosen;
+  }
+
   private static uniqueMatches(text: string, regex: RegExp): string[] {
     const seen: Set<string> = new Set<string>();
     const results: string[] = [];

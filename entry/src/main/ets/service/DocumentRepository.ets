@@ -4,6 +4,7 @@ import { AppConstants, FolderId, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import {
   AppSettings,
+  SavedSignature,
   ScanDocument,
   ScanFolder,
   ScanPage,
@@ -11,17 +12,19 @@ import {
   cloneCorners,
   cloneDocument,
   clonePage,
+  cloneSignature,
   createDefaultSettings,
   defaultScanTitle,
   generateId
 } from '../model/ScanModels';
+import { OcrFormatter } from '../core/OcrFormatter';
 import { StorageService } from './StorageService';
 import { DocumentStore } from './DocumentStore';
 
 /**
  * Singleton local repository.
  * - 文档/文件夹：@kit.ArkData relationalStore（见 DocumentStore），按行增量写入；
- * - 设置/隐私同意状态：@kit.ArkData preferences（轻量配置，符合 Preferences 适用场景）；
+ * - 设置/隐私同意状态/复用签名：@kit.ArkData preferences（轻量配置，符合 Preferences 适用场景）；
  * - 对外读取接口一律返回快照（cloneDocument），UI 不得直接持有/修改仓库内部对象；
  * - 通过 AppStorage 版本号通知 ArkUI 视图刷新。
  */
@@ -31,6 +34,7 @@ export class DocumentRepository {
   private readonly store: DocumentStore = new DocumentStore();
   private documents: ScanDocument[] = [];
   private folders: ScanFolder[] = [];
+  private signatures: SavedSignature[] = [];
   private settings: AppSettings = createDefaultSettings();
   private docsVersion: number = 0;
   private settingsVersion: number = 0;
@@ -65,9 +69,15 @@ export class DocumentRepository {
         merged.viewMode = loaded.viewMode ?? merged.viewMode;
         this.settings = merged;
       }
+      const sigRaw: string = (await this.prefs.get(AppConstants.PREF_KEY_SIGNATURES, '')) as string;
+      if (sigRaw.length > 2) {
+        const parsedSigs: SavedSignature[] = JSON.parse(sigRaw) as SavedSignature[];
+        this.signatures = parsedSigs.slice(0, AppConstants.MAX_SAVED_SIGNATURES);
+      }
     } catch (err) {
       Logger.warn('DocumentRepository', `load settings fallback defaults: ${JSON.stringify(err)}`);
       this.settings = createDefaultSettings();
+      this.signatures = [];
     }
 
     try {
@@ -385,6 +395,118 @@ export class DocumentRepository {
     this.bumpDocsVersion();
   }
 
+  public async updatePageProcessedImage(
+    docId: string,
+    pageId: string,
+    processedPath: string,
+    width: number,
+    height: number
+  ): Promise<void> {
+    const doc: ScanDocument | null = this.findDocument(docId);
+    if (doc === null) {
+      return;
+    }
+    for (let i = 0; i < doc.pages.length; i++) {
+      if (doc.pages[i].id === pageId) {
+        const oldPath: string = doc.pages[i].processedPath;
+        doc.pages[i].processedPath = processedPath;
+        if (width > 0 && height > 0) {
+          doc.pages[i].width = width;
+          doc.pages[i].height = height;
+        }
+        // 保留 originalPath 供随时重裁剪；仅当旧 processedPath 与原图不同且未被其他文档引用时清理
+        if (oldPath.length > 0 && oldPath !== doc.pages[i].originalPath && oldPath !== processedPath) {
+          if (!this.isPathReferencedElsewhere(oldPath, docId, pageId)) {
+            StorageService.deleteFileSafe(oldPath);
+          }
+        }
+        break;
+      }
+    }
+    doc.updatedAt = Date.now();
+    doc.pdfPath = '';
+    await this.store.upsertDocument(doc);
+    this.bumpDocsVersion();
+  }
+
+  public getSuggestedTitleForDocument(docId: string): string {
+    const doc: ScanDocument | null = this.findDocument(docId);
+    if (doc === null) {
+      return '';
+    }
+    for (let i = 0; i < doc.pages.length; i++) {
+      if (doc.pages[i].ocrText.trim().length > 0) {
+        const suggested: string = OcrFormatter.suggestTitle(doc.pages[i].ocrText);
+        if (suggested.length > 0) {
+          return suggested;
+        }
+      }
+    }
+    return '';
+  }
+
+  public getSignatures(): SavedSignature[] {
+    const copy: SavedSignature[] = [];
+    for (let i = 0; i < this.signatures.length; i++) {
+      copy.push(cloneSignature(this.signatures[i]));
+    }
+    return copy;
+  }
+
+  public async addSignature(sig: SavedSignature): Promise<void> {
+    const cloned: SavedSignature = cloneSignature(sig);
+    const next: SavedSignature[] = [cloned];
+    for (let i = 0; i < this.signatures.length && next.length < AppConstants.MAX_SAVED_SIGNATURES; i++) {
+      if (this.signatures[i].id !== cloned.id) {
+        next.push(this.signatures[i]);
+      }
+    }
+    this.signatures = next;
+    await this.persistSignatures();
+  }
+
+  public async deleteSignature(sigId: string): Promise<void> {
+    const next: SavedSignature[] = [];
+    for (let i = 0; i < this.signatures.length; i++) {
+      if (this.signatures[i].id !== sigId) {
+        next.push(this.signatures[i]);
+      }
+    }
+    this.signatures = next;
+    await this.persistSignatures();
+  }
+
+  private async persistSignatures(): Promise<void> {
+    if (this.prefs !== null) {
+      await this.prefs.put(AppConstants.PREF_KEY_SIGNATURES, JSON.stringify(this.signatures));
+      await this.prefs.flush();
+    }
+    this.bumpSettingsVersion();
+  }
+
+  /** 检查路径是否仍被其他页面/文档引用（避免多文档合并后删除源文档导致新文档丢图）。 */
+  private isPathReferencedElsewhere(filePath: string, excludeDocId: string, excludePageId: string): boolean {
+    if (filePath.length === 0) {
+      return false;
+    }
+    for (let i = 0; i < this.documents.length; i++) {
+      const d: ScanDocument = this.documents[i];
+      if (d.id === excludeDocId && excludePageId.length === 0) {
+        continue;
+      }
+      for (let p = 0; p < d.pages.length; p++) {
+        const pg: ScanPage = d.pages[p];
+        if (d.id === excludeDocId && pg.id === excludePageId) {
+          continue;
+        }
+        if (pg.processedPath === filePath || pg.originalPath === filePath) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   public async deletePage(docId: string, pageId: string): Promise<void> {
     const doc: ScanDocument | null = this.findDocument(docId);
     if (doc === null) {
@@ -393,8 +515,12 @@ export class DocumentRepository {
     const remaining: ScanPage[] = [];
     for (let i = 0; i < doc.pages.length; i++) {
       if (doc.pages[i].id === pageId) {
-        StorageService.deleteFileSafe(doc.pages[i].processedPath);
-        StorageService.deleteFileSafe(doc.pages[i].originalPath);
+        if (!this.isPathReferencedElsewhere(doc.pages[i].processedPath, docId, pageId)) {
+          StorageService.deleteFileSafe(doc.pages[i].processedPath);
+        }
+        if (!this.isPathReferencedElsewhere(doc.pages[i].originalPath, docId, pageId)) {
+          StorageService.deleteFileSafe(doc.pages[i].originalPath);
+        }
       } else {
         remaining.push(doc.pages[i]);
       }
@@ -455,8 +581,12 @@ export class DocumentRepository {
       const doc: ScanDocument = this.documents[i];
       if (doc.id === docId) {
         for (let p = 0; p < doc.pages.length; p++) {
-          StorageService.deleteFileSafe(doc.pages[p].processedPath);
-          StorageService.deleteFileSafe(doc.pages[p].originalPath);
+          if (!this.isPathReferencedElsewhere(doc.pages[p].processedPath, docId, '')) {
+            StorageService.deleteFileSafe(doc.pages[p].processedPath);
+          }
+          if (!this.isPathReferencedElsewhere(doc.pages[p].originalPath, docId, '')) {
+            StorageService.deleteFileSafe(doc.pages[p].originalPath);
+          }
         }
         StorageService.deleteFileSafe(doc.pdfPath);
       } else {
@@ -501,7 +631,7 @@ export class DocumentRepository {
   }
 
   /**
-   * 清除全部本地文档数据（扫描图片、导出文件与数据库记录）。
+   * 清除全部本地文档数据（扫描图片、导出文件、保存的签名与数据库记录）。
    * 满足《应用审核指南》中"用户可删除个人数据"的要求。
    */
   public async clearAllDocuments(): Promise<void> {
@@ -514,9 +644,15 @@ export class DocumentRepository {
       StorageService.deleteFileSafe(doc.pdfPath);
     }
     this.documents = [];
+    this.signatures = [];
+    if (this.prefs !== null) {
+      await this.prefs.delete(AppConstants.PREF_KEY_SIGNATURES);
+      await this.prefs.flush();
+    }
     await this.store.clearAll();
     StorageService.clearExportsCache();
     this.bumpDocsVersion();
+    this.bumpSettingsVersion();
   }
 
   private bumpDocsVersion(): void {

@@ -49,3 +49,17 @@ editingPageId
 suggestedTitle
 mode
 fileSizeBytes
+inkHex
+aspectRatio
+strokes
+points
+tool
+radiusRatio
+centerX
+centerY
+widthRatio
+strokeWidthRatio
+r
+g
+b
+compression

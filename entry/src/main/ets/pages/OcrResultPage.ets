@@ -24,6 +24,7 @@ export struct OcrResultPage {
   @State errorMessage: string = '';
   @State stats: OcrStats = { charCount: 0, lineCount: 0, nonSpaceCharCount: 0, cjkCount: 0 };
   @State entities: ExtractedEntities = { phones: [], emails: [], urls: [], dates: [] };
+  @State suggestedTitle: string = '';
 
   aboutToAppear(): void {
     this.loadExistingOrRun();
@@ -48,6 +49,15 @@ export struct OcrResultPage {
     this.recognizedText = text;
     this.stats = OcrFormatter.computeStats(text);
     this.entities = OcrFormatter.extractEntities(text);
+    this.suggestedTitle = OcrFormatter.suggestTitle(text);
+  }
+
+  private async applySuggestedTitle(): Promise<void> {
+    if (this.routeParam.docId.length === 0 || this.suggestedTitle.length === 0) {
+      return;
+    }
+    await DocumentRepository.getInstance().renameDocument(this.routeParam.docId, this.suggestedTitle);
+    promptAction.showToast({ message: `文档已命名为「${this.suggestedTitle}」` });
   }
 
   private async runOcr(): Promise<void> {
@@ -179,14 +189,19 @@ export struct OcrResultPage {
       Column() {
         // Header
         Row({ space: 8 }) {
-          Text('‹')
-            .fontSize(28)
-            .fontColor($r('app.color.ink_primary'))
-            .width(36)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              this.pageStack.pop();
-            })
+          Row() {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(22)
+              .fontColor([$r('app.color.ink_primary')])
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(20)
+          .justifyContent(FlexAlign.Center)
+          .accessibilityText('返回')
+          .onClick(() => {
+            this.pageStack.pop();
+          })
 
           Text('OCR 文字提取')
             .fontSize(17)
@@ -232,6 +247,40 @@ export struct OcrResultPage {
                 .width('100%')
                 .borderRadius(12)
                 .backgroundColor($r('app.color.danger_soft'))
+            }
+
+            // 智能命名推荐（一键将首行标题设为文档名）
+            if (this.routeParam.docId.length > 0 && this.suggestedTitle.length > 0) {
+              Row({ space: 8 }) {
+                Column({ space: 2 }) {
+                  Text('智能标题推荐')
+                    .fontSize(11)
+                    .fontColor($r('app.color.ink_tertiary'))
+                  Text(this.suggestedTitle)
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.ink_primary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Button('设为文档名')
+                  .height(30)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+                  .backgroundColor($r('app.color.brand_primary'))
+                  .borderRadius(15)
+                  .onClick(() => {
+                    this.applySuggestedTitle();
+                  })
+              }
+              .width('100%')
+              .padding({ left: 12, right: 10, top: 8, bottom: 8 })
+              .borderRadius(12)
+              .backgroundColor($r('app.color.brand_primary_soft'))
             }
 
             // Stats bar

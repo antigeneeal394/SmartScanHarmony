@@ -4,24 +4,38 @@ import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import {
+  BookSplitRouteParam,
   CropEnhanceRouteParam,
   DocumentDetailRouteParam,
   OcrResultRouteParam,
+  PageAnnotateRouteParam,
+  PdfCompressionLevel,
   PdfPreviewRouteParam,
   ScanDocument,
   ScanLaunchMode,
   ScanPage,
   SmartScanRouteParam,
+  formatFileSize,
   getFilterLabel
 } from '../model/ScanModels';
 import { DocumentRepository } from '../service/DocumentRepository';
-import { ExportShareService, GeneratedPdfResult } from '../service/ExportShareService';
+import {
+  ExportShareService,
+  GeneratedLongImageResult,
+  GeneratedPdfResult
+} from '../service/ExportShareService';
 import { KnockSharePayload, KnockShareService } from '../service/KnockShareService';
 import { StorageService } from '../service/StorageService';
 import { KnockShareCard } from '../components/KnockShareCard';
 
+/** 分享面板的导出格式：0 = PDF，1 = 当前页图片，2 = 多页拼接长图。 */
+const SHARE_FMT_PDF: number = 0;
+const SHARE_FMT_IMAGE: number = 1;
+const SHARE_FMT_LONG: number = 2;
+
 /**
- * Multi-page document viewer with reorder, add page, re-crop/filter, OCR, PDF export, and share.
+ * Multi-page document viewer with reorder, add page, re-crop/filter, annotate (sign/erase/mosaic),
+ * OCR, PDF export (with compression), long-image stitch export, and knock/system share.
  */
 @Component
 export struct DocumentDetailPage {
@@ -36,15 +50,21 @@ export struct DocumentDetailPage {
   @State isExporting: boolean = false;
   @State showRenameSheet: boolean = false;
   @State renameInput: string = '';
+  @State suggestedRenameTitle: string = '';
   @State showAddPageSheet: boolean = false;
   @State showShareSheet: boolean = false;
-  /** 分享格式：true = 整份 PDF，false = 当前页图片；碰一碰与“分享到其他应用”共用。 */
-  @State shareAsPdf: boolean = true;
-  @State pdfPreparing: boolean = false;
+  @State shareFormat: number = SHARE_FMT_PDF;
+  @State pdfCompression: PdfCompressionLevel = PdfCompressionLevel.HIGH;
+  @State exportPreparing: boolean = false;
+  @State activeExportSizeBytes: number = 0;
   @State knockSupported: boolean = false;
+
   private swiperController: SwiperController = new SwiperController();
   private knockOwnerId: string = '';
-  private pdfTask: Promise<string> | null = null;
+  private pdfTasks: Map<PdfCompressionLevel, Promise<string>> = new Map<PdfCompressionLevel, Promise<string>>();
+  private pdfPathsByTier: Map<PdfCompressionLevel, string> = new Map<PdfCompressionLevel, string>();
+  private longImagePath: string = '';
+  private longImageTask: Promise<string> | null = null;
 
   aboutToAppear(): void {
     this.reloadDoc();
@@ -59,12 +79,21 @@ export struct DocumentDetailPage {
   private reloadDoc(): void {
     const found: ScanDocument | null = DocumentRepository.getInstance().getDocumentById(this.routeParam.docId);
     this.doc = found;
+    // 文档变更后清理非高清压缩缓存与长图缓存，确保分享始终是最新内容
+    this.pdfPathsByTier.clear();
+    this.longImagePath = '';
+    if (found !== null && found.pdfPath.length > 0 && KnockShareService.fileExists(found.pdfPath)) {
+      this.pdfPathsByTier.set(PdfCompressionLevel.HIGH, found.pdfPath);
+    }
     if (found !== null && this.currentPageIndex >= found.pages.length) {
       this.currentPageIndex = Math.max(0, found.pages.length - 1);
     }
+    if (found !== null && found.pages.length < 2 && this.shareFormat === SHARE_FMT_LONG) {
+      this.shareFormat = SHARE_FMT_PDF;
+    }
   }
 
-  // ---------------- 碰一碰分享 ----------------
+  // ---------------- 碰一碰与统一分享 ----------------
 
   /** 页面可见时注册；隐藏 / 销毁时解除（Share Kit 要求仅在可分享界面监听）。 */
   private registerKnock(): void {
@@ -79,17 +108,20 @@ export struct DocumentDetailPage {
     KnockShareService.getInstance().unregister(this.knockOwnerId);
   }
 
-  /** 碰一碰触发时按当前所选格式准备文件；PDF 优先复用缓存，没有则在 TaskPool 中生成。 */
   private provideKnockPayload = async (): Promise<KnockSharePayload | null> => {
     const page: ScanPage | null = this.getCurrentPage();
     if (this.doc === null || page === null) {
       return null;
     }
-    if (!this.shareAsPdf) {
+    if (this.shareFormat === SHARE_FMT_IMAGE) {
       const imagePath: string = this.getPagePath(page);
       return { filePath: imagePath, isPdf: false, thumbnailPath: imagePath };
     }
-    const pdfPath: string = await this.ensurePdf();
+    if (this.shareFormat === SHARE_FMT_LONG && this.doc.pages.length >= 2) {
+      const longPath: string = await this.ensureLongImage();
+      return { filePath: longPath, isPdf: false, thumbnailPath: this.getFirstPagePath() };
+    }
+    const pdfPath: string = await this.ensurePdf(this.pdfCompression);
     return { filePath: pdfPath, isPdf: true, thumbnailPath: this.getFirstPagePath() };
   };
 
@@ -110,40 +142,80 @@ export struct DocumentDetailPage {
     return this.getPagePath(this.doc.pages[0]);
   }
 
-  /**
-   * 返回可分享的 PDF 路径：文档未修改且缓存文件存在时直接复用（编辑页面会清空 pdfPath），
-   * 否则生成新 PDF 并写回仓库；并发调用共享同一个生成任务。
-   */
-  private async ensurePdf(): Promise<string> {
+  private async ensurePdf(level: PdfCompressionLevel): Promise<string> {
     if (this.doc === null || this.doc.pages.length === 0) {
       throw new Error('no pages');
     }
-    if (KnockShareService.fileExists(this.doc.pdfPath)) {
-      return this.doc.pdfPath;
+    const cached: string | undefined = this.pdfPathsByTier.get(level);
+    if (cached !== undefined && KnockShareService.fileExists(cached)) {
+      if (this.shareFormat === SHARE_FMT_PDF && this.pdfCompression === level) {
+        this.activeExportSizeBytes = StorageService.getFileSize(cached);
+      }
+      return cached;
     }
-    if (this.pdfTask !== null) {
-      return this.pdfTask;
+    const existingTask: Promise<string> | undefined = this.pdfTasks.get(level);
+    if (existingTask !== undefined) {
+      return existingTask;
     }
-    this.pdfPreparing = true;
-    const task: Promise<string> = this.generateAndCachePdf(this.doc.id);
-    this.pdfTask = task;
+    this.exportPreparing = true;
+    const task: Promise<string> = this.generateAndCachePdf(this.doc.id, level);
+    this.pdfTasks.set(level, task);
     try {
-      return await task;
+      const outPath: string = await task;
+      this.pdfPathsByTier.set(level, outPath);
+      if (this.shareFormat === SHARE_FMT_PDF && this.pdfCompression === level) {
+        this.activeExportSizeBytes = StorageService.getFileSize(outPath);
+      }
+      return outPath;
     } finally {
-      this.pdfTask = null;
-      this.pdfPreparing = false;
+      this.pdfTasks.delete(level);
+      this.exportPreparing = this.pdfTasks.size > 0 || this.longImageTask !== null;
     }
   }
 
-  private async generateAndCachePdf(docId: string): Promise<string> {
+  private async generateAndCachePdf(docId: string, level: PdfCompressionLevel): Promise<string> {
     const repo: DocumentRepository = DocumentRepository.getInstance();
     const latest: ScanDocument | null = repo.getDocumentById(docId);
     if (latest === null) {
       throw new Error('document not found');
     }
-    const result: GeneratedPdfResult = await ExportShareService.generateDocumentPdf(latest, repo.getSettings());
-    await repo.setDocumentPdfPath(docId, result.pdfPath);
+    const result: GeneratedPdfResult = await ExportShareService.generateDocumentPdf(latest, repo.getSettings(), level);
+    if (level === PdfCompressionLevel.HIGH) {
+      await repo.setDocumentPdfPath(docId, result.pdfPath);
+    }
     return result.pdfPath;
+  }
+
+  private async ensureLongImage(): Promise<string> {
+    if (this.doc === null || this.doc.pages.length === 0) {
+      throw new Error('no pages');
+    }
+    if (this.longImagePath.length > 0 && KnockShareService.fileExists(this.longImagePath)) {
+      if (this.shareFormat === SHARE_FMT_LONG) {
+        this.activeExportSizeBytes = StorageService.getFileSize(this.longImagePath);
+      }
+      return this.longImagePath;
+    }
+    if (this.longImageTask !== null) {
+      return this.longImageTask;
+    }
+    this.exportPreparing = true;
+    const docSnap: ScanDocument = this.doc;
+    const quality: number = DocumentRepository.getInstance().getSettings().jpegQuality;
+    const task: Promise<string> = ExportShareService.generateLongImage(docSnap, quality)
+      .then((res: GeneratedLongImageResult) => res.imagePath);
+    this.longImageTask = task;
+    try {
+      const outPath: string = await task;
+      this.longImagePath = outPath;
+      if (this.shareFormat === SHARE_FMT_LONG) {
+        this.activeExportSizeBytes = StorageService.getFileSize(outPath);
+      }
+      return outPath;
+    } finally {
+      this.longImageTask = null;
+      this.exportPreparing = this.pdfTasks.size > 0;
+    }
   }
 
   private openShareSheet(): void {
@@ -151,20 +223,27 @@ export struct DocumentDetailPage {
       return;
     }
     this.showShareSheet = true;
-    this.prewarmPdf();
+    this.prewarmActiveExport();
   }
 
-  /** 打开分享面板时预先生成 PDF，碰一碰时可立即发送，避免对端等待。 */
-  private prewarmPdf(): void {
-    if (!this.shareAsPdf) {
-      return;
+  /** 打开分享面板或切换格式/压缩档位时预生成，碰一碰可即时发送。 */
+  private prewarmActiveExport(): void {
+    if (this.shareFormat === SHARE_FMT_PDF) {
+      this.activeExportSizeBytes = 0;
+      this.ensurePdf(this.pdfCompression).catch((err: Error) => {
+        Logger.warn('DocumentDetailPage', `prewarm pdf failed: ${JSON.stringify(err)}`);
+      });
+    } else if (this.shareFormat === SHARE_FMT_LONG && this.doc !== null && this.doc.pages.length >= 2) {
+      this.activeExportSizeBytes = 0;
+      this.ensureLongImage().catch((err: Error) => {
+        Logger.warn('DocumentDetailPage', `prewarm long image failed: ${JSON.stringify(err)}`);
+      });
+    } else {
+      const page: ScanPage | null = this.getCurrentPage();
+      this.activeExportSizeBytes = page !== null ? StorageService.getFileSize(this.getPagePath(page)) : 0;
     }
-    this.ensurePdf().catch((err: Error) => {
-      Logger.warn('DocumentDetailPage', `prewarm pdf failed: ${JSON.stringify(err)}`);
-    });
   }
 
-  /** 系统分享面板：可发给微信 / 邮件 / WPS 等其他应用，也包含“华为分享”附近设备。 */
   private async shareToApps(): Promise<void> {
     const page: ScanPage | null = this.getCurrentPage();
     if (this.doc === null || page === null) {
@@ -172,9 +251,13 @@ export struct DocumentDetailPage {
     }
     const context = getContext(this) as common.UIAbilityContext;
     try {
-      if (this.shareAsPdf) {
-        const pdfPath: string = await this.ensurePdf();
+      if (this.shareFormat === SHARE_FMT_PDF) {
+        const pdfPath: string = await this.ensurePdf(this.pdfCompression);
         await ExportShareService.shareSandboxFile(context, pdfPath, `${this.doc.title}.pdf`, true,
+          this.getFirstPagePath());
+      } else if (this.shareFormat === SHARE_FMT_LONG && this.doc.pages.length >= 2) {
+        const longPath: string = await this.ensureLongImage();
+        await ExportShareService.shareSandboxFile(context, longPath, `${this.doc.title}_长图.jpg`, false,
           this.getFirstPagePath());
       } else {
         await ExportShareService.shareSandboxFile(context, this.getPagePath(page),
@@ -196,10 +279,14 @@ export struct DocumentDetailPage {
     try {
       let ok: boolean = false;
       let savedName: string = '';
-      if (this.shareAsPdf) {
-        const pdfPath: string = await this.ensurePdf();
+      if (this.shareFormat === SHARE_FMT_PDF) {
+        const pdfPath: string = await this.ensurePdf(this.pdfCompression);
         savedName = `${safeTitle}.pdf`;
         ok = await ExportShareService.saveFileToUserDirectory(context, pdfPath, savedName, ['PDF文档(.pdf)|.pdf']);
+      } else if (this.shareFormat === SHARE_FMT_LONG && this.doc.pages.length >= 2) {
+        const longPath: string = await this.ensureLongImage();
+        savedName = `${safeTitle}_长图.jpg`;
+        ok = await ExportShareService.saveFileToUserDirectory(context, longPath, savedName, ['JPEG图片(.jpg)|.jpg']);
       } else {
         savedName = `${safeTitle}_P${this.currentPageIndex + 1}.jpg`;
         ok = await ExportShareService.saveFileToUserDirectory(context, this.getPagePath(page), savedName,
@@ -214,8 +301,10 @@ export struct DocumentDetailPage {
     }
   }
 
+  // ---------------- 页面操作 ----------------
+
   private getImageUri(page: ScanPage): string {
-    const target: string = page.processedPath.length > 0 ? page.processedPath : page.originalPath;
+    const target: string = this.getPagePath(page);
     if (target.length === 0) {
       return '';
     }
@@ -249,16 +338,28 @@ export struct DocumentDetailPage {
     this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
   }
 
+  private openAnnotate(): void {
+    const page: ScanPage | null = this.getCurrentPage();
+    if (this.doc === null || page === null) {
+      return;
+    }
+    const param: PageAnnotateRouteParam = {
+      docId: this.doc.id,
+      pageId: page.id,
+      imagePath: this.getPagePath(page)
+    };
+    this.pageStack.pushPathByName(RouteName.PAGE_ANNOTATE, param);
+  }
+
   private openOcr(): void {
     const page: ScanPage | null = this.getCurrentPage();
     if (this.doc === null || page === null) {
       return;
     }
-    const targetPath: string = page.processedPath.length > 0 ? page.processedPath : page.originalPath;
     const param: OcrResultRouteParam = {
       docId: this.doc.id,
       pageId: page.id,
-      imagePath: targetPath
+      imagePath: this.getPagePath(page)
     };
     this.pageStack.pushPathByName(RouteName.OCR_RESULT, param);
   }
@@ -272,7 +373,7 @@ export struct DocumentDetailPage {
       const docId: string = this.doc.id;
       const title: string = this.doc.title;
       const pageCount: number = this.doc.pages.length;
-      const pdfPath: string = await this.ensurePdf();
+      const pdfPath: string = await this.ensurePdf(PdfCompressionLevel.HIGH);
       const param: PdfPreviewRouteParam = {
         docId: docId,
         pdfPath: pdfPath,
@@ -303,15 +404,45 @@ export struct DocumentDetailPage {
     promptAction.showToast({ message: `已移动至第 ${target + 1} 页` });
   }
 
+  /** 破坏性操作二次确认（HarmonyOS 设计规范：删除确认防误触）。 */
+  private confirmDeleteCurrentPage(): void {
+    const page: ScanPage | null = this.getCurrentPage();
+    if (this.doc === null || page === null) {
+      return;
+    }
+    const isLastPage: boolean = this.doc.pages.length <= 1;
+    AlertDialog.show({
+      title: isLastPage ? '删除最后一页？' : '删除当前页面？',
+      message: isLastPage
+        ? '删除最后一页后，整份文档也将被一并移除，无法撤销。'
+        : `将永久删除第 ${this.currentPageIndex + 1} 页，无法撤销。`,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {}
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.danger'),
+        action: () => {
+          this.deleteCurrentPage();
+        }
+      }
+    });
+  }
+
   private async deleteCurrentPage(): Promise<void> {
     const page: ScanPage | null = this.getCurrentPage();
     if (this.doc === null || page === null) {
       return;
     }
-    await DocumentRepository.getInstance().deletePage(this.doc.id, page.id);
+    const docId: string = this.doc.id;
+    await DocumentRepository.getInstance().deletePage(docId, page.id);
     promptAction.showToast({ message: '已删除该页' });
-    if (this.doc !== null && this.doc.pages.length === 0) {
-      await DocumentRepository.getInstance().deleteDocument(this.doc.id);
+    const latest: ScanDocument | null = DocumentRepository.getInstance().getDocumentById(docId);
+    if (latest !== null && latest.pages.length === 0) {
+      await DocumentRepository.getInstance().deleteDocument(docId);
       this.pageStack.pop();
     }
   }
@@ -334,10 +465,33 @@ export struct DocumentDetailPage {
       };
       this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
     } catch (err) {
-      Logger.warn('DocumentDetailPage', `operation cancelled/failed: ${JSON.stringify(err)}`);
+      Logger.warn('DocumentDetailPage', `addFromGallery cancelled/failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片' });
     }
   }
+
+  private async addFromBookSplit(): Promise<void> {
+    this.showAddPageSheet = false;
+    if (this.doc === null) {
+      return;
+    }
+    try {
+      const paths: string[] = await ExportShareService.pickImagesFromGallery();
+      if (paths.length === 0) {
+        return;
+      }
+      const param: BookSplitRouteParam = {
+        imagePaths: paths,
+        targetDocId: this.doc.id
+      };
+      this.pageStack.pushPathByName(RouteName.BOOK_SPLIT, param);
+    } catch (err) {
+      Logger.warn('DocumentDetailPage', `addFromBookSplit cancelled/failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '未选择图片' });
+    }
+  }
+
+  // ---------------- 半模态面板 Builders ----------------
 
   @Builder
   private addPageSheetBuilder() {
@@ -348,37 +502,49 @@ export struct DocumentDetailPage {
         .fontColor($r('app.color.ink_primary'))
         .width('100%')
 
-      Button('📷  使用 AI 拍照连拍添加')
-        .width('100%')
-        .height(48)
-        .fontSize(15)
-        .fontColor(Color.White)
-        .backgroundColor($r('app.color.brand_primary'))
-        .borderRadius(14)
-        .onClick(() => {
-          this.showAddPageSheet = false;
-          if (this.doc !== null) {
-            const param: SmartScanRouteParam = {
-              mode: ScanLaunchMode.DOCUMENT,
-              targetDocId: this.doc.id
-            };
-            this.pageStack.pushPathByName(RouteName.SMART_SCAN, param);
-          }
-        })
+      this.addOptionRow($r('sys.symbol.camera'), 'AI 拍照连拍添加', Color.White, $r('app.color.brand_primary'), () => {
+        this.showAddPageSheet = false;
+        if (this.doc !== null) {
+          const param: SmartScanRouteParam = {
+            mode: ScanLaunchMode.DOCUMENT,
+            targetDocId: this.doc.id
+          };
+          this.pageStack.pushPathByName(RouteName.SMART_SCAN, param);
+        }
+      })
 
-      Button('🖼️  从相册导入并裁剪')
-        .width('100%')
-        .height(48)
-        .fontSize(15)
-        .fontColor($r('app.color.ink_primary'))
-        .backgroundColor($r('app.color.surface_card'))
-        .borderRadius(14)
-        .onClick(() => {
-          this.addFromGallery();
-        })
+      this.addOptionRow($r('sys.symbol.picture'), '从相册导入并裁剪', $r('app.color.ink_primary'), $r('app.color.surface_card'), () => {
+        this.addFromGallery();
+      })
+
+      this.addOptionRow($r('sys.symbol.rectangle_split_2x1'), '书页对开拆分添加', $r('app.color.ink_primary'), $r('app.color.surface_card'), () => {
+        this.addFromBookSplit();
+      })
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
+  }
+
+  @Builder
+  private addOptionRow(icon: Resource, label: string, fg: ResourceColor, bg: ResourceColor, onTap: () => void) {
+    Row({ space: 10 }) {
+      SymbolGlyph(icon)
+        .fontSize(18)
+        .fontColor([fg])
+      Text(label)
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(fg)
+    }
+    .width('100%')
+    .height(48)
+    .borderRadius(14)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(bg)
+    .accessibilityText(label)
+    .onClick(() => {
+      onTap();
+    })
   }
 
   @Builder
@@ -397,6 +563,29 @@ export struct DocumentDetailPage {
         .onChange((val: string) => {
           this.renameInput = val;
         })
+
+      // 智能标题推荐（当文档已有 OCR 识别结果时展示）
+      if (this.suggestedRenameTitle.length > 0 && this.suggestedRenameTitle !== this.renameInput.trim()) {
+        Row({ space: 8 }) {
+          Text('推荐：')
+            .fontSize(12)
+            .fontColor($r('app.color.ink_tertiary'))
+          Text(this.suggestedRenameTitle)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .borderRadius(10)
+        .backgroundColor($r('app.color.brand_primary_soft'))
+        .onClick(() => {
+          this.renameInput = this.suggestedRenameTitle;
+        })
+      }
 
       Button('确认保存')
         .width('100%')
@@ -417,23 +606,52 @@ export struct DocumentDetailPage {
 
   @Builder
   private shareSheetBuilder() {
-    Column({ space: 14 }) {
-      Text($r('app.string.share_sheet_title'))
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.ink_primary'))
-        .width('100%')
-
-      // 分享格式：碰一碰与系统分享共用
-      Row({ space: 10 }) {
-        this.formatChip($r('app.string.share_format_pdf'), true)
-        this.formatChip($r('app.string.share_format_image'), false)
+    Column({ space: 12 }) {
+      Row() {
+        Text($r('app.string.share_sheet_title'))
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink_primary'))
+        Blank()
+        if (this.exportPreparing) {
+          Text(this.shareFormat === SHARE_FMT_LONG ? $r('app.string.share_preparing_long') : $r('app.string.knock_status_preparing'))
+            .fontSize(12)
+            .fontColor($r('app.color.warning'))
+        } else if (this.activeExportSizeBytes > 0) {
+          Text(formatFileSize(this.activeExportSizeBytes))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand_primary'))
+        }
       }
       .width('100%')
 
+      // 导出格式：PDF / 当前页 / 多页拼长图（≥2 页时出现，单页无冗余项）
+      Row({ space: 8 }) {
+        this.formatChip($r('app.string.share_format_pdf'), SHARE_FMT_PDF)
+        this.formatChip($r('app.string.share_format_image'), SHARE_FMT_IMAGE)
+        if (this.doc !== null && this.doc.pages.length >= 2) {
+          this.formatChip($r('app.string.share_format_long_image'), SHARE_FMT_LONG)
+        }
+      }
+      .width('100%')
+
+      // PDF 体积压缩 3 档选择（高清 / 标准 / 小体积）
+      if (this.shareFormat === SHARE_FMT_PDF) {
+        Row({ space: 8 }) {
+          Text($r('app.string.share_compress_label'))
+            .fontSize(12)
+            .fontColor($r('app.color.ink_tertiary'))
+          this.compressChip($r('app.string.share_compress_high'), PdfCompressionLevel.HIGH)
+          this.compressChip($r('app.string.share_compress_standard'), PdfCompressionLevel.STANDARD)
+          this.compressChip($r('app.string.share_compress_compact'), PdfCompressionLevel.COMPACT)
+        }
+        .width('100%')
+      }
+
       KnockShareCard({
         supported: this.knockSupported,
-        preparing: this.shareAsPdf && this.pdfPreparing
+        preparing: this.exportPreparing
       })
 
       Row({ space: 12 }) {
@@ -446,7 +664,7 @@ export struct DocumentDetailPage {
           .backgroundColor($r('app.color.surface_card'))
           .border({ width: 0.8, color: $r('app.color.border_subtle') })
           .borderRadius(24)
-          .enabled(!(this.shareAsPdf && this.pdfPreparing))
+          .enabled(!this.exportPreparing)
           .onClick(() => {
             this.saveToFiles();
           })
@@ -459,7 +677,7 @@ export struct DocumentDetailPage {
           .fontColor(Color.White)
           .backgroundColor($r('app.color.brand_primary'))
           .borderRadius(24)
-          .enabled(!(this.shareAsPdf && this.pdfPreparing))
+          .enabled(!this.exportPreparing)
           .onClick(() => {
             this.shareToApps();
           })
@@ -471,39 +689,65 @@ export struct DocumentDetailPage {
   }
 
   @Builder
-  private formatChip(label: Resource, pdf: boolean) {
+  private formatChip(label: Resource, fmt: number) {
     Text(label)
-      .fontSize(14)
-      .fontWeight(this.shareAsPdf === pdf ? FontWeight.Bold : FontWeight.Normal)
-      .fontColor(this.shareAsPdf === pdf ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
+      .fontSize(13)
+      .fontWeight(this.shareFormat === fmt ? FontWeight.Bold : FontWeight.Normal)
+      .fontColor(this.shareFormat === fmt ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
       .textAlign(TextAlign.Center)
       .layoutWeight(1)
-      .constraintSize({ minHeight: 44 })
-      .borderRadius(22)
-      .backgroundColor(this.shareAsPdf === pdf ? $r('app.color.brand_primary_soft') : $r('app.color.surface_card'))
+      .constraintSize({ minHeight: 40 })
+      .borderRadius(20)
+      .backgroundColor(this.shareFormat === fmt ? $r('app.color.brand_primary_soft') : $r('app.color.surface_card'))
       .border({
-        width: this.shareAsPdf === pdf ? 1.2 : 0.6,
-        color: this.shareAsPdf === pdf ? $r('app.color.brand_primary') : $r('app.color.border_subtle')
+        width: this.shareFormat === fmt ? 1.2 : 0.6,
+        color: this.shareFormat === fmt ? $r('app.color.brand_primary') : $r('app.color.border_subtle')
       })
       .onClick(() => {
-        this.shareAsPdf = pdf;
-        this.prewarmPdf();
+        if (this.shareFormat !== fmt) {
+          this.shareFormat = fmt;
+          this.prewarmActiveExport();
+        }
+      })
+  }
+
+  @Builder
+  private compressChip(label: Resource, level: PdfCompressionLevel) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.pdfCompression === level ? FontWeight.Bold : FontWeight.Normal)
+      .fontColor(this.pdfCompression === level ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
+      .textAlign(TextAlign.Center)
+      .layoutWeight(1)
+      .constraintSize({ minHeight: 32 })
+      .borderRadius(16)
+      .backgroundColor(this.pdfCompression === level ? $r('app.color.brand_primary_soft') : $r('app.color.surface_input'))
+      .onClick(() => {
+        if (this.pdfCompression !== level) {
+          this.pdfCompression = level;
+          this.prewarmActiveExport();
+        }
       })
   }
 
   build() {
     NavDestination() {
       Column() {
-        // Header
-        Row({ space: 8 }) {
-          Text('‹')
-            .fontSize(28)
-            .fontColor($r('app.color.ink_primary'))
-            .width(36)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              this.pageStack.pop();
-            })
+        // Header（绑定重命名面板）
+        Row({ space: 6 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(22)
+              .fontColor([$r('app.color.ink_primary')])
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(20)
+          .justifyContent(FlexAlign.Center)
+          .accessibilityText('返回')
+          .onClick(() => {
+            this.pageStack.pop();
+          })
 
           Column({ space: 1 }) {
             Text(this.doc ? this.doc.title : '文档详情')
@@ -515,6 +759,7 @@ export struct DocumentDetailPage {
               .onClick(() => {
                 if (this.doc !== null) {
                   this.renameInput = this.doc.title;
+                  this.suggestedRenameTitle = DocumentRepository.getInstance().getSuggestedTitleForDocument(this.doc.id);
                   this.showRenameSheet = true;
                 }
               })
@@ -539,7 +784,7 @@ export struct DocumentDetailPage {
             })
         }
         .width('100%')
-        .padding({ left: 8, right: 14, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .padding({ left: 6, right: 14, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
         .backgroundColor($r('app.color.surface_card'))
         .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
         .bindSheet($$this.showRenameSheet, this.renameSheetBuilder(), {
@@ -599,7 +844,7 @@ export struct DocumentDetailPage {
             .backgroundColor($r('app.color.surface_page'))
           }
 
-          // Thumbnail strip + page reorder controls
+          // Thumbnail strip + page reorder + add page ("+")
           Row({ space: 10 }) {
             Scroll() {
               Row({ space: 8 }) {
@@ -631,14 +876,18 @@ export struct DocumentDetailPage {
                   })
                 }, (page: ScanPage, idx: number) => `${page.id}_${idx}_${page.processedPath}`)
 
+                // 唯一加页入口，避免与底部工具栏重复
                 Column() {
-                  Text('+').fontSize(22).fontColor($r('app.color.brand_primary'))
+                  SymbolGlyph($r('sys.symbol.plus'))
+                    .fontSize(20)
+                    .fontColor([$r('app.color.brand_primary')])
                 }
                 .width(46)
                 .height(60)
                 .borderRadius(7)
                 .justifyContent(FlexAlign.Center)
                 .backgroundColor($r('app.color.brand_primary_soft'))
+                .accessibilityText('添加新页面')
                 .onClick(() => {
                   this.showAddPageSheet = true;
                 })
@@ -650,20 +899,31 @@ export struct DocumentDetailPage {
 
             if (this.doc.pages.length > 1) {
               Column({ space: 4 }) {
-                Text('◀')
-                  .fontSize(12)
-                  .fontColor(this.currentPageIndex > 0 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary'))
-                  .padding(4)
-                  .onClick(() => {
-                    this.moveCurrentPage(-1);
-                  })
-                Text('▶')
-                  .fontSize(12)
-                  .fontColor(this.currentPageIndex < this.doc.pages.length - 1 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary'))
-                  .padding(4)
-                  .onClick(() => {
-                    this.moveCurrentPage(1);
-                  })
+                Row() {
+                  SymbolGlyph($r('sys.symbol.chevron_left'))
+                    .fontSize(14)
+                    .fontColor([this.currentPageIndex > 0 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary')])
+                }
+                .width(28)
+                .height(28)
+                .justifyContent(FlexAlign.Center)
+                .accessibilityText('前移一页')
+                .onClick(() => {
+                  this.moveCurrentPage(-1);
+                })
+
+                Row() {
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(14)
+                    .fontColor([this.currentPageIndex < this.doc.pages.length - 1 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary')])
+                }
+                .width(28)
+                .height(28)
+                .justifyContent(FlexAlign.Center)
+                .accessibilityText('后移一页')
+                .onClick(() => {
+                  this.moveCurrentPage(1);
+                })
               }
             }
           }
@@ -673,26 +933,26 @@ export struct DocumentDetailPage {
           .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
         }
 
-        // Bottom action toolbar
+        // Bottom action toolbar：5 个零冗余核心操作（绑定分享面板）
         Row() {
-          this.barBtn('➕', '加页', () => {
-            this.showAddPageSheet = true;
-          })
-          this.barBtn('✂️', '裁剪滤镜', () => {
+          this.barBtn($r('sys.symbol.ai_edit'), $r('app.string.action_crop_filter'), $r('app.color.ink_primary'), () => {
             this.openRecrop();
           })
-          this.barBtn('🔤', '识别文字', () => {
+          this.barBtn($r('sys.symbol.square_and_pencil'), $r('app.string.action_annotate'), $r('app.color.ink_primary'), () => {
+            this.openAnnotate();
+          })
+          this.barBtn($r('sys.symbol.doc_plaintext'), $r('app.string.action_ocr'), $r('app.color.ink_primary'), () => {
             this.openOcr();
           })
-          this.barBtn('↗', '分享', () => {
+          this.barBtn($r('sys.symbol.share'), $r('app.string.share_action'), $r('app.color.brand_primary'), () => {
             this.openShareSheet();
           })
-          this.barBtn('🗑️', '删页', () => {
-            this.deleteCurrentPage();
+          this.barBtn($r('sys.symbol.trash'), $r('app.string.action_delete_page'), $r('app.color.danger'), () => {
+            this.confirmDeleteCurrentPage();
           })
         }
         .width('100%')
-        .padding({ top: 8, bottom: Math.max(10, this.bottomInsetVp + 6) })
+        .padding({ top: 6, bottom: Math.max(10, this.bottomInsetVp + 6) })
         .backgroundColor($r('app.color.surface_elevated'))
         .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
         .bindSheet($$this.showShareSheet, this.shareSheetBuilder(), {
@@ -719,15 +979,20 @@ export struct DocumentDetailPage {
   }
 
   @Builder
-  private barBtn(icon: string, label: string, onTap: () => void) {
+  private barBtn(icon: Resource, label: Resource, tint: ResourceColor, onTap: () => void) {
     Column({ space: 3 }) {
-      Text(icon).fontSize(18)
+      SymbolGlyph(icon)
+        .fontSize(20)
+        .fontColor([tint])
       Text(label)
         .fontSize(11)
         .fontColor($r('app.color.ink_secondary'))
     }
     .layoutWeight(1)
+    .constraintSize({ minHeight: 48 })
+    .justifyContent(FlexAlign.Center)
     .padding({ top: 4, bottom: 4 })
+    .accessibilityText(label)
     .onClick(() => {
       onTap();
     })

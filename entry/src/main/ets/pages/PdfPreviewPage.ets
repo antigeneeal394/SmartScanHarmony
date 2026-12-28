@@ -3,14 +3,22 @@ import { fileUri } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
 import { StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
-import { PdfPreviewRouteParam, ScanDocument, ScanPage, formatFileSize } from '../model/ScanModels';
+import {
+  PdfCompressionLevel,
+  PdfPreviewRouteParam,
+  ScanDocument,
+  ScanPage,
+  formatFileSize,
+  getCompressionLabel
+} from '../model/ScanModels';
 import { DocumentRepository } from '../service/DocumentRepository';
-import { ExportShareService } from '../service/ExportShareService';
+import { ExportShareService, GeneratedPdfResult } from '../service/ExportShareService';
 import { KnockSharePayload, KnockShareService } from '../service/KnockShareService';
 import { KnockShareCard } from '../components/KnockShareCard';
 
 /**
- * Generated PDF summary, page thumbnail preview, save-to-public-folder, and Share Kit panel.
+ * Generated PDF summary, 3-tier size compression (高清 / 标准 / 小体积),
+ * page thumbnail preview, knock-to-share, save-to-public-folder, and Share Kit panel.
  */
 @Component
 export struct PdfPreviewPage {
@@ -26,10 +34,20 @@ export struct PdfPreviewPage {
   };
   @State doc: ScanDocument | null = null;
   @State knockSupported: boolean = false;
+  @State activePdfPath: string = '';
+  @State activeFileSizeBytes: number = 0;
+  @State compression: PdfCompressionLevel = PdfCompressionLevel.HIGH;
+  @State isRebuilding: boolean = false;
   private knockOwnerId: string = '';
+  private cachedPaths: Map<PdfCompressionLevel, string> = new Map<PdfCompressionLevel, string>();
+  private cachedSizes: Map<PdfCompressionLevel, number> = new Map<PdfCompressionLevel, number>();
 
   aboutToAppear(): void {
     this.doc = DocumentRepository.getInstance().getDocumentById(this.routeParam.docId);
+    this.activePdfPath = this.routeParam.pdfPath;
+    this.activeFileSizeBytes = this.routeParam.fileSizeBytes;
+    this.cachedPaths.set(PdfCompressionLevel.HIGH, this.routeParam.pdfPath);
+    this.cachedSizes.set(PdfCompressionLevel.HIGH, this.routeParam.fileSizeBytes);
     this.knockSupported = KnockShareService.isSupported();
     this.knockOwnerId = `pdf_${this.routeParam.docId}_${this.routeParam.pdfPath}`;
   }
@@ -38,7 +56,7 @@ export struct PdfPreviewPage {
     KnockShareService.getInstance().unregister(this.knockOwnerId);
   }
 
-  /** 页面可见时注册碰一碰：直接发送本页已生成的 PDF。 */
+  /** 页面可见时注册碰一碰：直接发送当前清晰度对应的 PDF。 */
   private registerKnock(): void {
     if (!this.knockSupported) {
       return;
@@ -48,10 +66,10 @@ export struct PdfPreviewPage {
   }
 
   private provideKnockPayload = async (): Promise<KnockSharePayload | null> => {
-    if (!KnockShareService.fileExists(this.routeParam.pdfPath)) {
+    if (!KnockShareService.fileExists(this.activePdfPath)) {
       return null;
     }
-    return { filePath: this.routeParam.pdfPath, isPdf: true, thumbnailPath: this.getFirstPagePath() };
+    return { filePath: this.activePdfPath, isPdf: true, thumbnailPath: this.getFirstPagePath() };
   };
 
   private onKnockResult = (success: boolean): void => {
@@ -73,13 +91,47 @@ export struct PdfPreviewPage {
     return p.startsWith('file://') ? p : fileUri.getUriFromPath(p);
   }
 
+  private async switchCompression(level: PdfCompressionLevel): Promise<void> {
+    if (this.compression === level || this.isRebuilding || this.doc === null) {
+      return;
+    }
+    this.compression = level;
+    const cachedPath: string | undefined = this.cachedPaths.get(level);
+    const cachedSize: number | undefined = this.cachedSizes.get(level);
+    if (cachedPath !== undefined && cachedSize !== undefined && KnockShareService.fileExists(cachedPath)) {
+      this.activePdfPath = cachedPath;
+      this.activeFileSizeBytes = cachedSize;
+      return;
+    }
+    this.isRebuilding = true;
+    try {
+      const repo: DocumentRepository = DocumentRepository.getInstance();
+      const result: GeneratedPdfResult = await ExportShareService.generateDocumentPdf(this.doc, repo.getSettings(), level);
+      this.cachedPaths.set(level, result.pdfPath);
+      this.cachedSizes.set(level, result.fileSizeBytes);
+      if (this.compression === level) {
+        this.activePdfPath = result.pdfPath;
+        this.activeFileSizeBytes = result.fileSizeBytes;
+      }
+      promptAction.showToast({ message: `已切换为${getCompressionLabel(level)}（${formatFileSize(result.fileSizeBytes)}）` });
+    } catch (err) {
+      Logger.error('PdfPreviewPage', `recompress failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '压缩生成失败，请重试' });
+    } finally {
+      this.isRebuilding = false;
+    }
+  }
+
   private async savePdf(): Promise<void> {
+    if (this.isRebuilding || this.activePdfPath.length === 0) {
+      return;
+    }
     const context = getContext(this) as common.UIAbilityContext;
     const safeName: string = `${this.routeParam.title.replace(/[\\/:*?"<>|]/g, '_')}.pdf`;
     try {
       const ok: boolean = await ExportShareService.saveFileToUserDirectory(
         context,
-        this.routeParam.pdfPath,
+        this.activePdfPath,
         safeName,
         ['PDF文档(.pdf)|.pdf']
       );
@@ -93,11 +145,14 @@ export struct PdfPreviewPage {
   }
 
   private async sharePdf(): Promise<void> {
+    if (this.isRebuilding || this.activePdfPath.length === 0) {
+      return;
+    }
     const context = getContext(this) as common.UIAbilityContext;
     try {
       await ExportShareService.shareSandboxFile(
         context,
-        this.routeParam.pdfPath,
+        this.activePdfPath,
         `${this.routeParam.title}.pdf`,
         true,
         this.getFirstPagePath()
@@ -108,20 +163,45 @@ export struct PdfPreviewPage {
     }
   }
 
+  @Builder
+  private compressionChip(label: Resource, level: PdfCompressionLevel) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.compression === level ? FontWeight.Bold : FontWeight.Regular)
+      .fontColor(this.compression === level ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
+      .textAlign(TextAlign.Center)
+      .layoutWeight(1)
+      .constraintSize({ minHeight: 38 })
+      .borderRadius(19)
+      .backgroundColor(this.compression === level ? $r('app.color.brand_primary_soft') : $r('app.color.surface_input'))
+      .border({
+        width: this.compression === level ? 1.2 : 0.5,
+        color: this.compression === level ? $r('app.color.brand_primary') : $r('app.color.border_subtle')
+      })
+      .onClick(() => {
+        this.switchCompression(level);
+      })
+  }
+
   build() {
     NavDestination() {
       Column() {
         Row({ space: 8 }) {
-          Text('‹')
-            .fontSize(28)
-            .fontColor($r('app.color.ink_primary'))
-            .width(36)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              this.pageStack.pop();
-            })
+          Row() {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(22)
+              .fontColor([$r('app.color.ink_primary')])
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(20)
+          .justifyContent(FlexAlign.Center)
+          .accessibilityText('返回')
+          .onClick(() => {
+            this.pageStack.pop();
+          })
 
-          Text('PDF 已生成')
+          Text('PDF 导出预览')
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.ink_primary'))
@@ -133,37 +213,52 @@ export struct PdfPreviewPage {
         .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
 
         Scroll() {
-          Column({ space: 16 }) {
+          Column({ space: 14 }) {
             // PDF Summary Card
-            Row({ space: 14 }) {
-              Column() {
-                Text('PDF')
-                  .fontSize(16)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(Color.White)
-              }
-              .width(56)
-              .height(68)
-              .borderRadius(10)
-              .justifyContent(FlexAlign.Center)
-              .backgroundColor($r('app.color.badge_pdf'))
+            Column({ space: 12 }) {
+              Row({ space: 14 }) {
+                Column() {
+                  Text('PDF')
+                    .fontSize(16)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Color.White)
+                }
+                .width(54)
+                .height(66)
+                .borderRadius(10)
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor($r('app.color.badge_pdf'))
 
-              Column({ space: 5 }) {
-                Text(`${this.routeParam.title}.pdf`)
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.ink_primary'))
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(`共 ${this.routeParam.pageCount} 页 · ${formatFileSize(this.routeParam.fileSizeBytes)}`)
-                  .fontSize(13)
-                  .fontColor($r('app.color.ink_secondary'))
-                Text(`纸张：${DocumentRepository.getInstance().getSettings().pageSize} · 标准 PDF 1.4`)
-                  .fontSize(12)
-                  .fontColor($r('app.color.brand_primary'))
+                Column({ space: 5 }) {
+                  Text(`${this.routeParam.title}.pdf`)
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor($r('app.color.ink_primary'))
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(
+                    this.isRebuilding
+                      ? '正在按所选清晰度重新生成 PDF…'
+                      : `共 ${this.routeParam.pageCount} 页 · ${formatFileSize(this.activeFileSizeBytes)} · ${getCompressionLabel(this.compression)}`
+                  )
+                    .fontSize(13)
+                    .fontColor(this.isRebuilding ? $r('app.color.warning') : $r('app.color.ink_secondary'))
+                  Text(`纸张：${DocumentRepository.getInstance().getSettings().pageSize} · 标准 PDF 1.4`)
+                    .fontSize(12)
+                    .fontColor($r('app.color.brand_primary'))
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
               }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
+              .width('100%')
+
+              // 3 档体积压缩控制（解决邮件/微信上传大小限制）
+              Row({ space: 8 }) {
+                this.compressionChip($r('app.string.share_compress_high'), PdfCompressionLevel.HIGH)
+                this.compressionChip($r('app.string.share_compress_standard'), PdfCompressionLevel.STANDARD)
+                this.compressionChip($r('app.string.share_compress_compact'), PdfCompressionLevel.COMPACT)
+              }
+              .width('100%')
             }
             .width('100%')
             .padding(16)
@@ -173,7 +268,7 @@ export struct PdfPreviewPage {
 
             // 碰一碰分享引导：本页可见期间与对方手机顶部轻碰即可发送该 PDF
             if (this.knockSupported) {
-              KnockShareCard({ supported: true, preparing: false })
+              KnockShareCard({ supported: true, preparing: this.isRebuilding })
             }
 
             if (this.doc !== null && this.doc.pages.length > 0) {
@@ -220,6 +315,7 @@ export struct PdfPreviewPage {
             .backgroundColor($r('app.color.surface_card'))
             .borderRadius(24)
             .border({ width: 0.8, color: $r('app.color.border_subtle') })
+            .enabled(!this.isRebuilding)
             .onClick(() => {
               this.savePdf();
             })
@@ -232,6 +328,7 @@ export struct PdfPreviewPage {
             .fontColor(Color.White)
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(24)
+            .enabled(!this.isRebuilding)
             .onClick(() => {
               this.sharePdf();
             })

@@ -3,6 +3,9 @@ import { EdgeDetector } from '../core/EdgeDetector';
 import { ImageProcessor, RgbaImage } from '../core/ImageProcessor';
 import { IdCardComposer } from '../core/IdCardComposer';
 import { PdfBuildOptions, PdfGenerator, PdfImageInput } from '../core/PdfGenerator';
+import { BrushStrokeOp, PageAnnotator, SignaturePlacement } from '../core/PageAnnotator';
+import { BookSplitter } from '../core/BookSplitter';
+import { LongImageStitcher } from '../core/LongImageStitcher';
 import { StorageService } from './StorageService';
 
 /**
@@ -17,18 +20,21 @@ import { StorageService } from './StorageService';
  * 4. 单次任务执行时间建议 < 3 分钟（TaskPool 限制），图片已在主线程下采样到 MAX_PROCESSING_SIDE。
  */
 
-/** 透视矫正 -> 旋转 -> 滤镜 全流程（CPU 密集逐像素运算）。 */
+/** 透视矫正 -> 旋转 -> 滤镜 -> 亮度/对比度微调 全流程（CPU 密集逐像素运算）。 */
 @Concurrent
 export function processScanPipelineTask(
   src: RgbaImage,
   corners: QuadCorners,
   rotation: number,
   filter: ScanFilterType,
-  maxSide: number
+  maxSide: number,
+  brightness: number,
+  contrast: number
 ): RgbaImage {
   const warped: RgbaImage = ImageProcessor.warpPerspective(src, corners, maxSide);
   const rotated: RgbaImage = ImageProcessor.rotateRgba(warped, rotation);
-  return ImageProcessor.applyFilter(rotated, filter);
+  const filtered: RgbaImage = ImageProcessor.applyFilter(rotated, filter);
+  return ImageProcessor.adjustBrightnessContrast(filtered, brightness, contrast);
 }
 
 /** 文档四角边缘检测。 */
@@ -52,6 +58,39 @@ export function composeIdCardTask(
   const f: RgbaImage | null = front.width > 0 ? ImageProcessor.applyFilter(front, filter) : null;
   const b: RgbaImage | null = back.width > 0 ? ImageProcessor.applyFilter(back, filter) : null;
   return IdCardComposer.composeA4(f, b, sheetWidth, applyWatermarkLines);
+}
+
+/** 扫描页二次编辑：手写签名、智能取纸色涂白擦除、永久像素马赛克。 */
+@Concurrent
+export function applyAnnotationsTask(
+  src: RgbaImage,
+  brushOps: BrushStrokeOp[],
+  signatures: SignaturePlacement[]
+): RgbaImage {
+  return PageAnnotator.applyAnnotations(src, brushOps, signatures);
+}
+
+/** 摊开书页自动检测书脊中缝比例（0.35 ~ 0.65）。 */
+@Concurrent
+export function detectBookGutterTask(src: RgbaImage): number {
+  return BookSplitter.detectGutterRatio(src);
+}
+
+/** 书页对开拆分：按中缝拆成 [左页, 右页] 并可选去书脊阴影与滤镜增强。 */
+@Concurrent
+export function splitBookSpreadTask(
+  src: RgbaImage,
+  splitRatio: number,
+  filter: ScanFilterType,
+  brightenSpine: boolean
+): RgbaImage[] {
+  return BookSplitter.splitSpread(src, splitRatio, filter, brightenSpine);
+}
+
+/** 多页文档垂直拼接高清长图。 */
+@Concurrent
+export function stitchLongImageTask(pages: RgbaImage[], targetWidth: number, gapPx: number): RgbaImage {
+  return LongImageStitcher.stitchVertical(pages, targetWidth, gapPx);
 }
 
 /**

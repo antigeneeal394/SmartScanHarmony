@@ -13,33 +13,32 @@
    - 内置 `EdgeDetector`（亮度纸张检测 + Sobel 梯度回退）自动吸附四角
    - 交互式 `CropOverlayView` 画布支持手指拖拽四角顶点（含三分线参考网格）
    - 内置 `ImageProcessor`：精确 **8×8 高斯消元单应性透视变换** + **双线性插值** + 90° 旋转
-3. **6 种扫描增强滤镜**
+3. **6 种扫描增强滤镜 + 亮度/对比度微调**
    - **增强锐化（Magic Color）**：背景归一化 + 彩印/印章饱和度强化 + 3×3 轻度锐化
    - **黑白文档**：Bradley-Roth 积分图自适应局部阈值，强阴影下依然保持文字锐利
    - **去阴影**：积分图光照背景场估计与除法矫正
-   - **灰度模式**、**省墨打印**、**原图**
-4. **端侧离线 OCR 文字识别（`Core Vision Kit textRecognition`）**
-   - 端侧离线识别简体中文、繁体中文、英文、日文、韩文（支持朝向检测）
-   - 自动段落重组排版、字符/段落/汉字统计
-   - 智能提取 **手机号、邮箱、网址、日期** 并支持一键点击复制
-   - OCR 文本自动关联到文档，首页搜索框支持 **标题 + OCR 正文全文检索**
-   - 支持导出 `.txt` 文件（`DocumentViewPicker`）与系统分享（`Share Kit`）
-5. **证件正反面 1:1 A4 拼版合成**
-   - 按 ISO/IEC 7810 标准物理比例（`85.6 × 54 mm` 居中排版至 `210 × 297 mm` A4）
-   - 支持防盗用浅色斜纹水印保护与滤镜切换，直接归档至「证件资料」文件夹
-6. **多页文档管理与 PDF 1.4 导出**
-   - 文件夹分类（新建/切换/移动）、星标收藏、排序（最近修改/创建时间/名称/页数）、网格/列表双视图
-   - 多页预览（`Swiper`）、缩略图条、调整页序（前移/后移）、加页、重裁剪、删页
-   - **多文档合并**：将多份扫描件按勾选顺序拼接为一份新文档并导出 PDF
-   - 内置零依赖 **`PdfGenerator`（PDF 1.4）**：直接无损嵌入 JPEG `/DCTDecode` 数据流，自动识别 JPEG 宽高与色彩空间，支持 A4 / Letter / 自适应原图、横竖向自动匹配、页码、ASCII 水印与 UTF-16BE 中文标题元数据——**不依赖大陆专属 PDFKit，全球真机及模拟器均可离线导出**
-7. **碰一碰分享 + 分享到其他应用（无需服务器、无需网络）**
-   - 文档详情页 / PDF 预览页可见时注册 `harmonyShare.on('knockShare')`，与对方 HarmonyOS 5+ 手机**顶部轻碰**即可发送 PDF 或当前页图片（蓝牙 / Wi-Fi 直连，本地传输）
-   - 统一分享面板：格式切换（整份 PDF / 当前页图片）、碰一碰引导动效、保存到文件、系统分享面板（微信 / 邮件 / WPS / 华为分享等）
-   - PDF 缓存复用（文档修改后自动失效），打开分享面板时预生成，碰一碰时即时发送；页面隐藏或应用退到后台自动解除监听
-   - 不支持碰一碰的设备自动降级为系统分享面板
-8. **深浅色模式 & 响应式断点**
-   - 完整的 `base` 与 `dark` 资源表，跟随系统浅色/深色主题
-   - 沉浸式状态栏/导航条安全区适配，手机双列 / 折叠屏三列 / 平板四列自适应网格
+   - **灰度模式**、**省墨打印**、**原图**，支持在预览中自由微调亮度/对比度（`-50 ~ +50`）并一键应用至全部页面
+4. **签字与涂抹（手写电子签名 / 涂白擦除 / 隐私马赛克）**
+   - **手写电子签名**：内置墨黑/签字蓝/印章红手写板，矢量笔画本地复用（最多保存 5 组），自由拖拽定位与缩放，高清光栅化合成
+   - **智能涂白擦除**：自动采样周边纸张背景色柔和覆盖污渍、手指印或手写批注
+   - **隐私马赛克打码**：永久像素块打码遮盖手机号、身份证号、金额，导出后不可还原
+5. **书页对开拆分（双页拍一变二）**
+   - 导入摊开书页自动检测书脊中缝，支持拖动中缝线微调与「去中缝阴影」，一键拆成连续左右两页
+6. **端侧离线 OCR 文字识别与智能命名（`Core Vision Kit textRecognition`）**
+   - 端侧离线识别简体中文、繁体中文、英文、日文、韩文，自动段落重组排版与实体（手机号/邮箱/网址/日期）一键复制
+   - **OCR 智能标题推荐**：自动过滤页码与日期，一键将正文首行标题设为文档名；首页搜索支持标题 + OCR 全文检索
+7. **证件正反面 1:1 A4 拼版合成**
+   - 按 ISO/IEC 7810 标准物理比例（`85.6 × 54 mm` 居中排版至 `210 × 297 mm` A4），支持防盗斜纹水印与滤镜切换
+8. **多页文档管理、PDF 压缩与多页拼长图**
+   - 文件夹分类、星标收藏、多维度排序、网格/列表双视图；多页预览、调序、加页、多文档合并
+   - 内置零依赖 **`PdfGenerator`（PDF 1.4）** + **3 档体积压缩（高清 / 标准 / 小体积）**，实时显示压缩后大小
+   - **多页拼接长图**：≥2 页文档在分享面板自动支持一键垂直拼接高清长图，便于微信等即时查看
+9. **碰一碰分享 + 分享到其他应用（无需服务器、无需网络）**
+   - 文档详情页 / PDF 预览页可见时注册 `harmonyShare.on('knockShare')`，与对方 HarmonyOS 5+ 手机**顶部轻碰**即可发送 PDF、单页图片或长图（蓝牙 / Wi-Fi 直连，本地传输）
+   - 统一分享面板：PDF（含压缩档位）/ 当前页 / 拼长图切换、碰一碰引导动效、保存到文件、系统分享面板
+   - 页面隐藏或应用退到后台自动解除监听；不支持碰一碰的设备自动降级为系统分享面板
+10. **深浅色模式 & 响应式断点**
+   - 完整的 `base` 与 `dark` 资源表，沉浸式安全区适配，手机/折叠屏/平板自适应网格
 
 ## 项目结构
 
@@ -57,9 +56,12 @@ SmartScanHarmony/
 │           ├── entrybackupability/    # 备份恢复扩展
 │           ├── common/                # Constants / Logger
 │           ├── model/                 # ScanModels（严格 ArkTS 类型与枚举）
-│           ├── core/                  # 纯 ArkTS 算法引擎（可独立单测）
+│           ├── core/                  # 纯 ArkTS 算法引擎（13 项独立单测全覆盖）
 │           │   ├── EdgeDetector.ets
 │           │   ├── ImageProcessor.ets
+│           │   ├── PageAnnotator.ets      # 手写签名 / 取纸色涂白擦除 / 永久马赛克
+│           │   ├── BookSplitter.ets       # 书页中缝检测 / 对开拆分 / 去书脊阴影
+│           │   ├── LongImageStitcher.ets  # 多页等宽拼接长图（含 OOM 高度保护）
 │           │   ├── PdfGenerator.ets
 │           │   ├── IdCardComposer.ets
 │           │   └── OcrFormatter.ets
@@ -69,13 +71,13 @@ SmartScanHarmony/
 │           │   ├── OcrService.ets
 │           │   ├── ExportShareService.ets
 │           │   ├── KnockShareService.ets  # Share Kit 碰一碰分享（harmonyShare，API 12）
-│           │   ├── ConcurrentTasks.ets    # TaskPool @Concurrent 并发任务（像素运算/PDF/目录统计）
+│           │   ├── ConcurrentTasks.ets    # TaskPool @Concurrent 并发任务
 │           │   ├── DocumentStore.ets      # relationalStore(RDB) 持久层
 │           │   └── DocumentRepository.ets
 │           ├── components/            # DocumentCard(@Reusable) / KnockShareCard / PrivacyAgreementDialog / CropOverlayView / FilterStrip / EmptyStateView
-│           └── pages/                 # Navigation + NavPathStack 全部页面
+│           └── pages/                 # Navigation + NavPathStack 全部页面（含 PageAnnotatePage / BookSplitPage）
 ├── entry/src/test/LocalUnit.test.ets  # DevEco Studio Hypium 单元测试用例
-└── tests/run_core_tests.mjs           # Linux/Node 端核心算法严格 TS 编译与单测脚本
+└── tests/run_core_tests.mjs           # Linux/Node 端核心算法严格 TS 编译与 13 项单测脚本
 ```
 
 ## 在 DevEco Studio 中打开与运行

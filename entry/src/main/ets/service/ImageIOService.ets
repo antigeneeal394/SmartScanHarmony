@@ -5,11 +5,16 @@ import { AppConstants } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { QuadCorners, ScanFilterType, generateId } from '../model/ScanModels';
 import { RgbaImage } from '../core/ImageProcessor';
+import { BrushStrokeOp, SignaturePlacement } from '../core/PageAnnotator';
 import { StorageService } from './StorageService';
 import {
+  applyAnnotationsTask,
   composeIdCardTask,
+  detectBookGutterTask,
   detectCornersTask,
-  processScanPipelineTask
+  processScanPipelineTask,
+  splitBookSpreadTask,
+  stitchLongImageTask
 } from './ConcurrentTasks';
 
 export interface ProcessedScanOutput {
@@ -20,12 +25,34 @@ export interface ProcessedScanOutput {
 
 /**
  * Bridges HarmonyOS @kit.ImageKit (ImageSource / PixelMap / ImagePacker) with
- * the pure-ArkTS EdgeDetector, ImageProcessor, and IdCardComposer engines.
+ * the pure-ArkTS EdgeDetector, ImageProcessor, IdCardComposer, PageAnnotator,
+ * BookSplitter, and LongImageStitcher engines.
  *
  * 性能规范：解码/编码由系统异步 Native 接口完成；所有逐像素 CPU 密集运算通过
  * TaskPool（见 ConcurrentTasks.ets）在子线程执行，避免阻塞 UI 主线程导致丢帧/AppFreeze。
  */
 export class ImageIOService {
+  /** 仅读取图片头部的宽高（不解码像素），用于预览/编辑画布坐标换算。 */
+  public static async getImageDimensions(filePath: string): Promise<number[]> {
+    let imageSource: image.ImageSource | null = null;
+    try {
+      imageSource = image.createImageSource(filePath);
+      const info: image.ImageInfo = await imageSource.getImageInfo();
+      return [info.size.width, info.size.height];
+    } catch (err) {
+      Logger.warn('ImageIOService', `getImageDimensions failed: ${JSON.stringify(err)}`);
+      return [1000, 1400];
+    } finally {
+      if (imageSource !== null) {
+        try {
+          await imageSource.release();
+        } catch (e) {
+          Logger.warn('ImageIOService', `getImageDimensions release failed: ${JSON.stringify(e)}`);
+        }
+      }
+    }
+  }
+
   /**
    * Decodes an image file into an RGBA buffer downsampled so longest side <= maxSide.
    */
@@ -146,6 +173,86 @@ export class ImageIOService {
     }
   }
 
+  /**
+   * 按指定长边上限与 JPEG 质量将原图重压缩为导出临时文件（用于 PDF 压缩档位）。
+   */
+  public static async recompressToJpegFile(
+    sourcePath: string,
+    targetPath: string,
+    maxSide: number,
+    quality: number
+  ): Promise<ProcessedScanOutput> {
+    let imageSource: image.ImageSource | null = null;
+    let pixelMap: image.PixelMap | null = null;
+    let packer: image.ImagePacker | null = null;
+    let file: fileIo.File | null = null;
+    try {
+      imageSource = image.createImageSource(sourcePath);
+      const info: image.ImageInfo = await imageSource.getImageInfo();
+      const origW: number = info.size.width;
+      const origH: number = info.size.height;
+      const longest: number = Math.max(origW, origH);
+      let targetW: number = origW;
+      let targetH: number = origH;
+      if (longest > maxSide && maxSide > 0) {
+        const scale: number = maxSide / longest;
+        targetW = Math.max(16, Math.round(origW * scale));
+        targetH = Math.max(16, Math.round(origH * scale));
+      }
+      pixelMap = await imageSource.createPixelMap({
+        editable: false,
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        desiredSize: { width: targetW, height: targetH }
+      });
+      const pmInfo: image.ImageInfo = await pixelMap.getImageInfo();
+      packer = image.createImagePacker();
+      const safeQuality: number = Math.max(40, Math.min(98, Math.round(quality)));
+      const data: ArrayBuffer = await packer.packToData(pixelMap, {
+        format: 'image/jpeg',
+        quality: safeQuality
+      });
+      file = fileIo.openSync(
+        targetPath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+      );
+      fileIo.writeSync(file.fd, data);
+      return {
+        processedPath: targetPath,
+        width: pmInfo.size.width,
+        height: pmInfo.size.height
+      };
+    } finally {
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file);
+        } catch (e) {
+          Logger.warn('ImageIOService', `close recompressed jpeg failed: ${JSON.stringify(e)}`);
+        }
+      }
+      if (packer !== null) {
+        try {
+          await packer.release();
+        } catch (e) {
+          Logger.warn('ImageIOService', `recompress packer release failed: ${JSON.stringify(e)}`);
+        }
+      }
+      if (pixelMap !== null) {
+        try {
+          await pixelMap.release();
+        } catch (e) {
+          Logger.warn('ImageIOService', `recompress pixelMap release failed: ${JSON.stringify(e)}`);
+        }
+      }
+      if (imageSource !== null) {
+        try {
+          await imageSource.release();
+        } catch (e) {
+          Logger.warn('ImageIOService', `recompress imageSource release failed: ${JSON.stringify(e)}`);
+        }
+      }
+    }
+  }
+
   public static async detectDocumentCorners(filePath: string): Promise<QuadCorners> {
     const preview: RgbaImage = await ImageIOService.decodeToRgba(filePath, 420);
     const result: Object = await taskpool.execute(detectCornersTask, preview.data, preview.width, preview.height);
@@ -153,18 +260,20 @@ export class ImageIOService {
   }
 
   /**
-   * Full processing pipeline: decode -> perspective warp -> rotate -> scan filter -> save JPEG.
+   * Full processing pipeline: decode -> perspective warp -> rotate -> scan filter -> brightness/contrast -> save JPEG.
    */
   public static async processAndSaveScan(
     originalPath: string,
     corners: QuadCorners,
     rotation: number,
     filter: ScanFilterType,
-    quality: number = AppConstants.DEFAULT_JPEG_QUALITY
+    quality: number = AppConstants.DEFAULT_JPEG_QUALITY,
+    brightness: number = 0,
+    contrast: number = 0
   ): Promise<ProcessedScanOutput> {
     const src: RgbaImage = await ImageIOService.decodeToRgba(originalPath, AppConstants.MAX_PROCESSING_SIDE);
     const filtered: RgbaImage = await ImageIOService.runPipeline(src, corners, rotation, filter,
-      AppConstants.MAX_PROCESSING_SIDE, taskpool.Priority.HIGH);
+      AppConstants.MAX_PROCESSING_SIDE, brightness, contrast, taskpool.Priority.HIGH);
     const outPath: string = StorageService.buildScanFilePath(`${generateId('proc')}.jpg`);
     await ImageIOService.saveRgbaAsJpeg(filtered, outPath, quality);
     return {
@@ -175,18 +284,97 @@ export class ImageIOService {
   }
 
   /**
-   * Fast preview PixelMap generation for real-time filter switching in CropEnhancePage.
+   * Fast preview PixelMap generation for real-time filter & brightness/contrast switching in CropEnhancePage.
    */
   public static async renderFilterPreview(
     originalPath: string,
     corners: QuadCorners,
     rotation: number,
-    filter: ScanFilterType
+    filter: ScanFilterType,
+    brightness: number = 0,
+    contrast: number = 0
   ): Promise<image.PixelMap> {
     const src: RgbaImage = await ImageIOService.decodeToRgba(originalPath, 760);
     const filtered: RgbaImage = await ImageIOService.runPipeline(src, corners, rotation, filter, 760,
-      taskpool.Priority.HIGH);
+      brightness, contrast, taskpool.Priority.HIGH);
     return await ImageIOService.rgbaToPixelMap(filtered);
+  }
+
+  /** 将手写签名、涂白擦除、隐私马赛克永久合成至扫描页（TaskPool 子线程执行）。 */
+  public static async applyAnnotationsAndSave(
+    sourcePath: string,
+    brushOps: BrushStrokeOp[],
+    signatures: SignaturePlacement[],
+    quality: number = AppConstants.DEFAULT_JPEG_QUALITY
+  ): Promise<ProcessedScanOutput> {
+    const src: RgbaImage = await ImageIOService.decodeToRgba(sourcePath, AppConstants.MAX_PROCESSING_SIDE);
+    const task: taskpool.Task = new taskpool.Task(applyAnnotationsTask, src, brushOps, signatures);
+    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+    const annotated: RgbaImage = result as RgbaImage;
+    const outPath: string = StorageService.buildScanFilePath(`${generateId('annot')}.jpg`);
+    await ImageIOService.saveRgbaAsJpeg(annotated, outPath, quality);
+    return {
+      processedPath: outPath,
+      width: annotated.width,
+      height: annotated.height
+    };
+  }
+
+  /** 检测摊开书页的中缝位置比例（0.35 ~ 0.65）。 */
+  public static async detectBookGutter(filePath: string): Promise<number> {
+    const preview: RgbaImage = await ImageIOService.decodeToRgba(filePath, 480);
+    const result: Object = await taskpool.execute(detectBookGutterTask, preview);
+    return result as number;
+  }
+
+  /** 将摊开双页按中缝拆分为左右两页并分别保存。 */
+  public static async splitBookSpreadAndSave(
+    filePath: string,
+    splitRatio: number,
+    filter: ScanFilterType,
+    brightenSpine: boolean,
+    quality: number = AppConstants.DEFAULT_JPEG_QUALITY
+  ): Promise<ProcessedScanOutput[]> {
+    const src: RgbaImage = await ImageIOService.decodeToRgba(filePath, 2200);
+    const task: taskpool.Task = new taskpool.Task(splitBookSpreadTask, src, splitRatio, filter, brightenSpine);
+    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+    const halves: RgbaImage[] = result as RgbaImage[];
+    const outputs: ProcessedScanOutput[] = [];
+    for (let i = 0; i < halves.length; i++) {
+      const sideTag: string = i === 0 ? 'book_l' : 'book_r';
+      const outPath: string = StorageService.buildScanFilePath(`${generateId(sideTag)}.jpg`);
+      await ImageIOService.saveRgbaAsJpeg(halves[i], outPath, quality);
+      outputs.push({
+        processedPath: outPath,
+        width: halves[i].width,
+        height: halves[i].height
+      });
+    }
+    return outputs;
+  }
+
+  /** 将多页扫描件垂直拼接为一张高清长图 JPEG（保存在导出目录）。 */
+  public static async stitchPagesToLongImage(
+    imagePaths: string[],
+    targetPath: string,
+    quality: number = AppConstants.DEFAULT_JPEG_QUALITY
+  ): Promise<ProcessedScanOutput> {
+    const decoded: RgbaImage[] = [];
+    // 多页时适度限制单页解码宽度以控制内存峰值
+    const perPageMaxSide: number = imagePaths.length > 6 ? 900 : 1200;
+    for (let i = 0; i < imagePaths.length; i++) {
+      decoded.push(await ImageIOService.decodeToRgba(imagePaths[i], perPageMaxSide));
+    }
+    const targetWidth: number = imagePaths.length > 6 ? 860 : 1080;
+    const task: taskpool.Task = new taskpool.Task(stitchLongImageTask, decoded, targetWidth, 16);
+    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+    const stitched: RgbaImage = result as RgbaImage;
+    await ImageIOService.saveRgbaAsJpeg(stitched, targetPath, quality);
+    return {
+      processedPath: targetPath,
+      width: stitched.width,
+      height: stitched.height
+    };
   }
 
   private static emptyImage(): RgbaImage {
@@ -199,9 +387,20 @@ export class ImageIOService {
     rotation: number,
     filter: ScanFilterType,
     maxSide: number,
+    brightness: number,
+    contrast: number,
     priority: taskpool.Priority
   ): Promise<RgbaImage> {
-    const task: taskpool.Task = new taskpool.Task(processScanPipelineTask, src, corners, rotation, filter, maxSide);
+    const task: taskpool.Task = new taskpool.Task(
+      processScanPipelineTask,
+      src,
+      corners,
+      rotation,
+      filter,
+      maxSide,
+      brightness,
+      contrast
+    );
     const result: Object = await taskpool.execute(task, priority);
     return result as RgbaImage;
   }

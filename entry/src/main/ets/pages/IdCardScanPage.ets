@@ -122,7 +122,9 @@ export struct IdCardScanPage {
             .objectFit(ImageFit.Cover)
         } else {
           Column({ space: 6 }) {
-            Text('🪪').fontSize(34)
+            SymbolGlyph($r('sys.symbol.person_crop_circle_fill'))
+              .fontSize(34)
+              .fontColor([$r('app.color.ink_tertiary')])
             Text(hint)
               .fontSize(13)
               .fontColor($r('app.color.ink_secondary'))
@@ -171,14 +173,19 @@ export struct IdCardScanPage {
     NavDestination() {
       Column() {
         Row({ space: 8 }) {
-          Text('‹')
-            .fontSize(28)
-            .fontColor($r('app.color.ink_primary'))
-            .width(36)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              this.pageStack.pop();
-            })
+          Row() {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(22)
+              .fontColor([$r('app.color.ink_primary')])
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(20)
+          .justifyContent(FlexAlign.Center)
+          .accessibilityText('返回')
+          .onClick(() => {
+            this.pageStack.pop();
+          })
 
           Text('证件正反面合成')
             .fontSize(17)

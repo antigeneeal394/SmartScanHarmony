@@ -127,6 +127,54 @@
     {
       "name": "share_panel_failed",
       "value": "无法调起系统分享面板"
+    },
+    {
+      "name": "share_format_long_image",
+      "value": "拼接长图"
+    },
+    {
+      "name": "share_compress_label",
+      "value": "PDF 清晰度"
+    },
+    {
+      "name": "share_compress_high",
+      "value": "高清"
+    },
+    {
+      "name": "share_compress_standard",
+      "value": "标准"
+    },
+    {
+      "name": "share_compress_compact",
+      "value": "小体积"
+    },
+    {
+      "name": "share_preparing_long",
+      "value": "正在拼接长图…"
+    },
+    {
+      "name": "action_annotate",
+      "value": "签字涂抹"
+    },
+    {
+      "name": "action_crop_filter",
+      "value": "裁剪滤镜"
+    },
+    {
+      "name": "action_ocr",
+      "value": "识别文字"
+    },
+    {
+      "name": "action_delete_page",
+      "value": "删页"
+    },
+    {
+      "name": "tool_book_split",
+      "value": "书页对开拆分"
+    },
+    {
+      "name": "tool_book_split_desc",
+      "value": "拍摊开书页自动找中缝，一键拆成左右两页"
     }
   ]
 }

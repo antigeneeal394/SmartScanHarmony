@@ -451,6 +451,41 @@ export class ImageProcessor {
     return { data: sharpened, width: w, height: h };
   }
 
+  /**
+   * 亮度 / 对比度微调（-50 ~ +50）。
+   * 两者均为 0 时零拷贝直接返回原图；对比度围绕 128 中灰缩放，亮度线性平移。
+   */
+  public static adjustBrightnessContrast(src: RgbaImage, brightness: number, contrast: number): RgbaImage {
+    const bClamped: number = Math.max(-50, Math.min(50, Math.round(brightness)));
+    const cClamped: number = Math.max(-50, Math.min(50, Math.round(contrast)));
+    if (bClamped === 0 && cClamped === 0) {
+      return src;
+    }
+    const w: number = src.width;
+    const h: number = src.height;
+    const len: number = w * h * 4;
+    const out: Uint8ClampedArray = new Uint8ClampedArray(len);
+    const data: Uint8ClampedArray = src.data;
+    const delta: number = bClamped * 1.8;
+    // c in [-50, 50] -> factor in [0.33, 3.0]
+    const factor: number = (100 + cClamped) / (100 - cClamped);
+
+    // Build 256-entry LUT for O(1) per-channel lookup (fast on high-res scans).
+    const lut: Uint8ClampedArray = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) {
+      const adjusted: number = (v - 128) * factor + 128 + delta;
+      lut[v] = ImageProcessor.clampByte(adjusted);
+    }
+
+    for (let i = 0; i < len; i += 4) {
+      out[i] = lut[data[i]];
+      out[i + 1] = lut[data[i + 1]];
+      out[i + 2] = lut[data[i + 2]];
+      out[i + 3] = data[i + 3];
+    }
+    return { data: out, width: w, height: h };
+  }
+
   public static clampByte(value: number): number {
     if (value <= 0) {
       return 0;

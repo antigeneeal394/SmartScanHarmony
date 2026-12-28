@@ -6,9 +6,10 @@ import { uniformTypeDescriptor as utd } from '@kit.ArkData';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppConstants } from '../common/Constants';
 import { Logger } from '../common/Logger';
-import { AppSettings, ScanDocument, generateId } from '../model/ScanModels';
+import { AppSettings, PdfCompressionLevel, ScanDocument, generateId } from '../model/ScanModels';
 import { PdfBuildOptions } from '../core/PdfGenerator';
 import { StorageService } from './StorageService';
+import { ImageIOService, ProcessedScanOutput } from './ImageIOService';
 import { buildPdfFileTask } from './ConcurrentTasks';
 import { taskpool } from '@kit.ArkTS';
 import { KnockSharePayload, KnockShareService } from './KnockShareService';
@@ -17,11 +18,20 @@ export interface GeneratedPdfResult {
   pdfPath: string;
   fileSizeBytes: number;
   pageCount: number;
+  compression: PdfCompressionLevel;
+}
+
+export interface GeneratedLongImageResult {
+  imagePath: string;
+  fileSizeBytes: number;
+  width: number;
+  height: number;
 }
 
 /**
- * Handles gallery importing, multi-page PDF generation, DocumentViewPicker saving,
- * Share Kit system sharing, and pasteboard copying (all HarmonyOS 5.0+ zero-permission APIs).
+ * Handles gallery importing, multi-page PDF generation (with compression tiers),
+ * vertical long-image stitching, DocumentViewPicker saving, Share Kit system sharing,
+ * and pasteboard copying (all HarmonyOS 5.0+ zero-permission APIs).
  */
 export class ExportShareService {
   /**
@@ -45,37 +55,96 @@ export class ExportShareService {
 
   /**
    * Builds a multi-page PDF from document pages using pure-ArkTS PdfGenerator.
-   * 文件读取 + PDF 拼装 + 写盘在 TaskPool 子线程执行（buildPdfFileTask），主线程只负责路径计算。
+   * 支持 3 档体积控制（HIGH 高清 / STANDARD 标准 / COMPACT 小体积）。
+   * 文件读取 + PDF 拼装 + 写盘在 TaskPool 子线程执行（buildPdfFileTask）。
    */
-  public static async generateDocumentPdf(doc: ScanDocument, settings: AppSettings): Promise<GeneratedPdfResult> {
+  public static async generateDocumentPdf(
+    doc: ScanDocument,
+    settings: AppSettings,
+    compression: PdfCompressionLevel = PdfCompressionLevel.HIGH
+  ): Promise<GeneratedPdfResult> {
     if (doc.pages.length === 0) {
       throw new Error('当前文档没有可导出的页面');
     }
     const paths: string[] = [];
     const widths: number[] = [];
     const heights: number[] = [];
-    for (let i = 0; i < doc.pages.length; i++) {
-      const page = doc.pages[i];
-      paths.push(page.processedPath.length > 0 ? page.processedPath : page.originalPath);
-      widths.push(page.width);
-      heights.push(page.height);
-    }
-    const options: PdfBuildOptions = {
-      title: doc.title,
-      pageSize: settings.pageSize,
-      marginPt: 18,
-      watermarkText: settings.watermarkText,
-      includePageNumbers: settings.includePageNumbers,
-      author: '智扫扫描 SmartScan'
-    };
-    const safeTitle: string = doc.title.replace(/[\\/:*?"<>|]/g, '_').substring(0, 64);
-    const outPath: string = StorageService.buildExportFilePath(`${safeTitle}_${Date.now()}.pdf`);
-    const sizeResult: Object = await taskpool.execute(buildPdfFileTask, paths, widths, heights, options, outPath);
+    const tempFiles: string[] = [];
 
+    try {
+      for (let i = 0; i < doc.pages.length; i++) {
+        const page = doc.pages[i];
+        const srcPath: string = page.processedPath.length > 0 ? page.processedPath : page.originalPath;
+        if (compression === PdfCompressionLevel.HIGH) {
+          paths.push(srcPath);
+          widths.push(page.width);
+          heights.push(page.height);
+        } else {
+          const maxSide: number = compression === PdfCompressionLevel.COMPACT ? 1000 : 1400;
+          const quality: number = compression === PdfCompressionLevel.COMPACT ? 58 : 76;
+          const tmpPath: string = StorageService.buildExportFilePath(`${generateId('cmp')}_${i}.jpg`);
+          const recompressed: ProcessedScanOutput = await ImageIOService.recompressToJpegFile(
+            srcPath,
+            tmpPath,
+            maxSide,
+            quality
+          );
+          tempFiles.push(tmpPath);
+          paths.push(recompressed.processedPath);
+          widths.push(recompressed.width);
+          heights.push(recompressed.height);
+        }
+      }
+
+      const options: PdfBuildOptions = {
+        title: doc.title,
+        pageSize: settings.pageSize,
+        marginPt: 18,
+        watermarkText: settings.watermarkText,
+        includePageNumbers: settings.includePageNumbers,
+        author: '智扫扫描 SmartScan'
+      };
+      const safeTitle: string = doc.title.replace(/[\\/:*?"<>|]/g, '_').substring(0, 64);
+      const suffix: string = compression === PdfCompressionLevel.HIGH ? '' : `_${compression}`;
+      const outPath: string = StorageService.buildExportFilePath(`${safeTitle}${suffix}_${Date.now()}.pdf`);
+      const sizeResult: Object = await taskpool.execute(buildPdfFileTask, paths, widths, heights, options, outPath);
+
+      return {
+        pdfPath: outPath,
+        fileSizeBytes: sizeResult as number,
+        pageCount: doc.pages.length,
+        compression: compression
+      };
+    } finally {
+      for (let i = 0; i < tempFiles.length; i++) {
+        StorageService.deleteFileSafe(tempFiles[i]);
+      }
+    }
+  }
+
+  /**
+   * 将多页文档垂直拼接为一张高清长图 JPEG（便于微信/群聊直接查看）。
+   */
+  public static async generateLongImage(
+    doc: ScanDocument,
+    quality: number = AppConstants.DEFAULT_JPEG_QUALITY
+  ): Promise<GeneratedLongImageResult> {
+    if (doc.pages.length === 0) {
+      throw new Error('当前文档没有可拼接的页面');
+    }
+    const paths: string[] = [];
+    for (let i = 0; i < doc.pages.length; i++) {
+      const p = doc.pages[i];
+      paths.push(p.processedPath.length > 0 ? p.processedPath : p.originalPath);
+    }
+    const safeTitle: string = doc.title.replace(/[\\/:*?"<>|]/g, '_').substring(0, 64);
+    const outPath: string = StorageService.buildExportFilePath(`${safeTitle}_long_${Date.now()}.jpg`);
+    const out: ProcessedScanOutput = await ImageIOService.stitchPagesToLongImage(paths, outPath, quality);
     return {
-      pdfPath: outPath,
-      fileSizeBytes: sizeResult as number,
-      pageCount: doc.pages.length
+      imagePath: out.processedPath,
+      fileSizeBytes: StorageService.getFileSize(out.processedPath),
+      width: out.width,
+      height: out.height
     };
   }
 

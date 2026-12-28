@@ -1,0 +1,461 @@
+import { fileUri } from '@kit.CoreFileKit';
+import { promptAction } from '@kit.ArkUI';
+import { FolderId, RouteName, StorageKey } from '../common/Constants';
+import { Logger } from '../common/Logger';
+import {
+  BookSplitRouteParam,
+  DocumentDetailRouteParam,
+  ScanFilterType,
+  ScanPage,
+  createDefaultCorners,
+  defaultScanTitle,
+  generateId
+} from '../model/ScanModels';
+import { DocumentRepository } from '../service/DocumentRepository';
+import { ImageIOService, ProcessedScanOutput } from '../service/ImageIOService';
+import { FilterStrip } from '../components/FilterStrip';
+
+interface SpreadDraft {
+  sourcePath: string;
+  splitRatio: number;
+  imgW: number;
+  imgH: number;
+}
+
+/**
+ * 书页对开拆分页面（对标 vFlat / 布丁扫描 / 扫描全能王书籍模式）。
+ *
+ * - 支持单张或批量导入摊开书页照片；
+ * - 自动检测书脊中缝，支持左右拖动竖线微调；
+ * - 可选开启“去书脊阴影”与 6 种扫描滤镜，一键拆成连续左右单页并归档。
+ */
+@Component
+export struct BookSplitPage {
+  @Consume('pageStack') pageStack: NavPathStack;
+  @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
+  @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @Prop routeParam: BookSplitRouteParam = {
+    imagePaths: [],
+    targetDocId: ''
+  };
+
+  private spreads: SpreadDraft[] = [];
+  @State spreadCount: number = 0;
+  @State currentIdx: number = 0;
+  @State activeSplitRatio: number = 0.5;
+  @State selectedFilter: ScanFilterType = ScanFilterType.DE_SHADOW;
+  @State brightenSpine: boolean = true;
+  @State isBusy: boolean = false;
+  @State busyText: string = '';
+
+  private settings: RenderingContextSettings = new RenderingContextSettings(true);
+  private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  private canvasW: number = 0;
+  private canvasH: number = 0;
+  private dragStartRatio: number = 0.5;
+
+  aboutToAppear(): void {
+    this.initSpreads();
+  }
+
+  private async initSpreads(): Promise<void> {
+    if (this.routeParam.imagePaths.length === 0) {
+      this.pageStack.pop();
+      return;
+    }
+    this.isBusy = true;
+    this.busyText = '正在自动识别书脊中缝...';
+    const list: SpreadDraft[] = [];
+    for (let i = 0; i < this.routeParam.imagePaths.length; i++) {
+      const path: string = this.routeParam.imagePaths[i];
+      let ratio: number = 0.5;
+      let dims: number[] = [1400, 1000];
+      try {
+        dims = await ImageIOService.getImageDimensions(path);
+        ratio = await ImageIOService.detectBookGutter(path);
+      } catch (err) {
+        Logger.warn('BookSplitPage', `detect gutter failed: ${JSON.stringify(err)}`);
+      }
+      list.push({
+        sourcePath: path,
+        splitRatio: ratio,
+        imgW: dims[0],
+        imgH: dims[1]
+      });
+    }
+    this.spreads = list;
+    this.spreadCount = list.length;
+    this.currentIdx = 0;
+    this.activeSplitRatio = list[0].splitRatio;
+    this.isBusy = false;
+    this.redrawSplitGuide();
+  }
+
+  private getCurrentUri(): string {
+    if (this.spreads.length === 0) {
+      return '';
+    }
+    const p: string = this.spreads[this.currentIdx].sourcePath;
+    return p.startsWith('file://') ? p : fileUri.getUriFromPath(p);
+  }
+
+  private getImageBox(): number[] {
+    if (this.canvasW <= 0 || this.canvasH <= 0 || this.spreads.length === 0) {
+      return [0, 0, this.canvasW, this.canvasH];
+    }
+    const cur: SpreadDraft = this.spreads[this.currentIdx];
+    const ratio: number = Math.min(this.canvasW / Math.max(1, cur.imgW), this.canvasH / Math.max(1, cur.imgH));
+    const drawW: number = cur.imgW * ratio;
+    const drawH: number = cur.imgH * ratio;
+    return [(this.canvasW - drawW) * 0.5, (this.canvasH - drawH) * 0.5, drawW, drawH];
+  }
+
+  private switchSpread(nextIdx: number): void {
+    if (nextIdx < 0 || nextIdx >= this.spreads.length) {
+      return;
+    }
+    this.spreads[this.currentIdx].splitRatio = this.activeSplitRatio;
+    this.currentIdx = nextIdx;
+    this.activeSplitRatio = this.spreads[nextIdx].splitRatio;
+    this.redrawSplitGuide();
+  }
+
+  private async redetectCurrent(): Promise<void> {
+    if (this.isBusy || this.spreads.length === 0) {
+      return;
+    }
+    this.isBusy = true;
+    this.busyText = '正在重新检测中缝...';
+    try {
+      const ratio: number = await ImageIOService.detectBookGutter(this.spreads[this.currentIdx].sourcePath);
+      this.activeSplitRatio = ratio;
+      this.spreads[this.currentIdx].splitRatio = ratio;
+      this.redrawSplitGuide();
+    } catch (err) {
+      Logger.warn('BookSplitPage', `redetect failed: ${JSON.stringify(err)}`);
+    } finally {
+      this.isBusy = false;
+    }
+  }
+
+  private redrawSplitGuide(): void {
+    if (this.canvasW <= 0 || this.canvasH <= 0 || this.spreads.length === 0) {
+      return;
+    }
+    const c: CanvasRenderingContext2D = this.ctx;
+    c.clearRect(0, 0, this.canvasW, this.canvasH);
+    const box: number[] = this.getImageBox();
+    const ox: number = box[0];
+    const oy: number = box[1];
+    const dw: number = box[2];
+    const dh: number = box[3];
+    const splitX: number = ox + this.activeSplitRatio * dw;
+
+    // 左 / 右页边界轻框
+    c.save();
+    c.strokeStyle = 'rgba(0, 212, 166, 0.55)';
+    c.lineWidth = 1.5;
+    c.strokeRect(ox, oy, dw, dh);
+
+    // 竖直中缝虚线
+    c.strokeStyle = '#00D4A6';
+    c.lineWidth = 2.5;
+    c.setLineDash([8, 6]);
+    c.beginPath();
+    c.moveTo(splitX, oy);
+    c.lineTo(splitX, oy + dh);
+    c.stroke();
+    c.setLineDash([]);
+
+    // 中部拖拽手柄胶囊
+    const cy: number = oy + dh * 0.5;
+    c.fillStyle = '#00D4A6';
+    c.beginPath();
+    c.arc(splitX, cy, 16, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#0B1220';
+    c.font = 'bold 13px sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('⇄', splitX, cy);
+
+    // 左页 / 右页页码标徽
+    const leftNum: number = this.currentIdx * 2 + 1;
+    const rightNum: number = leftNum + 1;
+    this.drawPageBadge(c, ox + (splitX - ox) * 0.5, oy + 24, `第 ${leftNum} 页（左）`);
+    this.drawPageBadge(c, splitX + (ox + dw - splitX) * 0.5, oy + 24, `第 ${rightNum} 页（右）`);
+    c.restore();
+  }
+
+  private drawPageBadge(c: CanvasRenderingContext2D, cx: number, cy: number, label: string): void {
+    const bw: number = 94;
+    const bh: number = 24;
+    c.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    c.fillRect(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
+    c.fillStyle = '#FFFFFF';
+    c.font = '12px sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(label, cx, cy);
+  }
+
+  private async saveSplitPages(): Promise<void> {
+    if (this.isBusy || this.spreads.length === 0) {
+      return;
+    }
+    this.spreads[this.currentIdx].splitRatio = this.activeSplitRatio;
+    this.isBusy = true;
+    const repo: DocumentRepository = DocumentRepository.getInstance();
+    const quality: number = repo.getSettings().jpegQuality;
+
+    try {
+      const resultPages: ScanPage[] = [];
+      for (let i = 0; i < this.spreads.length; i++) {
+        this.busyText = `正在拆分第 ${i + 1} / ${this.spreads.length} 张书页...`;
+        const item: SpreadDraft = this.spreads[i];
+        const halves: ProcessedScanOutput[] = await ImageIOService.splitBookSpreadAndSave(
+          item.sourcePath,
+          item.splitRatio,
+          this.selectedFilter,
+          this.brightenSpine,
+          quality
+        );
+        for (let h = 0; h < halves.length; h++) {
+          resultPages.push({
+            id: generateId('pg'),
+            originalPath: halves[h].processedPath,
+            processedPath: halves[h].processedPath,
+            width: halves[h].width,
+            height: halves[h].height,
+            rotation: 0,
+            filter: this.selectedFilter,
+            corners: createDefaultCorners(),
+            ocrText: '',
+            createdAt: Date.now()
+          });
+        }
+      }
+
+      if (this.routeParam.targetDocId.length > 0) {
+        await repo.appendPagesToDocument(this.routeParam.targetDocId, resultPages);
+        promptAction.showToast({ message: `已拆分并添加 ${resultPages.length} 页` });
+        this.pageStack.pop();
+      } else {
+        const created = await repo.createDocument(defaultScanTitle('书籍扫描'), resultPages, FolderId.NOTES);
+        promptAction.showToast({ message: `已拆分为 ${resultPages.length} 页` });
+        const param: DocumentDetailRouteParam = { docId: created.id };
+        this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+      }
+    } catch (err) {
+      Logger.error('BookSplitPage', `saveSplitPages failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '拆分失败，请重试' });
+    } finally {
+      this.isBusy = false;
+    }
+  }
+
+  build() {
+    NavDestination() {
+      Column() {
+        // 顶部暗色栏
+        Row() {
+          Text('取消')
+            .fontSize(15)
+            .fontColor($r('app.color.on_dark_primary'))
+            .height(40)
+            .padding({ left: 6, right: 10 })
+            .onClick(() => {
+              if (!this.isBusy) {
+                this.pageStack.pop();
+              }
+            })
+
+          Blank()
+
+          Column({ space: 2 }) {
+            Text('书页对开拆分')
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.on_dark_primary'))
+            if (this.spreadCount > 1) {
+              Text(`第 ${this.currentIdx + 1} / ${this.spreadCount} 张 · 共拆出 ${this.spreadCount * 2} 页`)
+                .fontSize(11)
+                .fontColor($r('app.color.on_dark_tertiary'))
+            } else {
+              Text('左右拖动中缝线微调拆分位置')
+                .fontSize(11)
+                .fontColor($r('app.color.on_dark_tertiary'))
+            }
+          }
+
+          Blank()
+
+          Button(this.isBusy ? '拆分中...' : '拆为两页')
+            .height(34)
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.on_dark_primary'))
+            .backgroundColor($r('app.color.brand_primary'))
+            .borderRadius(17)
+            .enabled(!this.isBusy)
+            .onClick(() => {
+              this.saveSplitPages();
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .backgroundColor($r('app.color.editor_bar'))
+
+        // 书页预览 + 可拖拽中缝线
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.spreadCount > 0) {
+            Image(this.getCurrentUri())
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Contain)
+              .padding(8)
+          }
+
+          Canvas(this.ctx)
+            .width('100%')
+            .height('100%')
+            .onReady(() => {
+              this.canvasW = this.ctx.width;
+              this.canvasH = this.ctx.height;
+              this.redrawSplitGuide();
+            })
+            .onAreaChange((_oldVal: Area, newVal: Area) => {
+              this.canvasW = Number(newVal.width);
+              this.canvasH = Number(newVal.height);
+              this.redrawSplitGuide();
+            })
+            .gesture(
+              PanGesture({ direction: PanDirection.Horizontal, distance: 1 })
+                .onActionStart(() => {
+                  this.dragStartRatio = this.activeSplitRatio;
+                })
+                .onActionUpdate((event: GestureEvent) => {
+                  const box: number[] = this.getImageBox();
+                  if (box[2] <= 1) {
+                    return;
+                  }
+                  const next: number = Math.max(0.25, Math.min(0.75, this.dragStartRatio + event.offsetX / box[2]));
+                  this.activeSplitRatio = Math.round(next * 1000) / 1000;
+                  if (this.spreads.length > 0) {
+                    this.spreads[this.currentIdx].splitRatio = this.activeSplitRatio;
+                  }
+                  this.redrawSplitGuide();
+                })
+            )
+
+          if (this.isBusy) {
+            Column({ space: 10 }) {
+              LoadingProgress()
+                .width(34)
+                .height(34)
+                .color($r('app.color.editor_accent'))
+              Text(this.busyText)
+                .fontSize(13)
+                .fontColor($r('app.color.on_dark_primary'))
+            }
+            .padding(20)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.editor_busy_bg'))
+          }
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .backgroundColor($r('app.color.editor_bg'))
+
+        // 底部控制区
+        Column({ space: 10 }) {
+          if (this.spreadCount > 1) {
+            Row({ space: 16 }) {
+              Text('‹ 上一张')
+                .fontSize(13)
+                .fontColor(this.currentIdx > 0 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
+                .padding(6)
+                .onClick(() => {
+                  this.switchSpread(this.currentIdx - 1);
+                })
+              Text(`${this.currentIdx + 1} / ${this.spreadCount}`)
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor($r('app.color.editor_accent'))
+              Text('下一张 ›')
+                .fontSize(13)
+                .fontColor(this.currentIdx < this.spreadCount - 1 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
+                .padding(6)
+                .onClick(() => {
+                  this.switchSpread(this.currentIdx + 1);
+                })
+            }
+          }
+
+          FilterStrip({
+            selectedFilter: this.selectedFilter,
+            onSelect: (filter: ScanFilterType) => {
+              this.selectedFilter = filter;
+            }
+          })
+
+          Row({ space: 10 }) {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.rectangle_split_2x1'))
+                .fontSize(15)
+                .fontColor([$r('app.color.on_dark_primary')])
+              Text('自动找中缝')
+                .fontSize(12)
+                .fontColor($r('app.color.on_dark_primary'))
+            }
+            .height(36)
+            .padding({ left: 12, right: 12 })
+            .borderRadius(18)
+            .backgroundColor($r('app.color.editor_busy_bg'))
+            .onClick(() => {
+              this.redetectCurrent();
+            })
+
+            Text(`居中 50%`)
+              .fontSize(12)
+              .fontColor($r('app.color.on_dark_primary'))
+              .height(36)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(18)
+              .backgroundColor($r('app.color.editor_busy_bg'))
+              .onClick(() => {
+                this.activeSplitRatio = 0.5;
+                if (this.spreads.length > 0) {
+                  this.spreads[this.currentIdx].splitRatio = 0.5;
+                }
+                this.redrawSplitGuide();
+              })
+
+            Blank()
+
+            Row({ space: 6 }) {
+              Text('去中缝阴影')
+                .fontSize(12)
+                .fontColor($r('app.color.on_dark_secondary'))
+              Toggle({ type: ToggleType.Switch, isOn: this.brightenSpine })
+                .selectedColor($r('app.color.brand_primary'))
+                .onChange((isOn: boolean) => {
+                  this.brightenSpine = isOn;
+                })
+            }
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14 })
+        }
+        .width('100%')
+        .padding({ top: 10, bottom: Math.max(12, this.bottomInsetVp + 6) })
+        .backgroundColor($r('app.color.editor_bar'))
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('app.color.editor_bg'))
+    }
+    .hideTitleBar(true)
+    .onBackPressed(() => this.isBusy)
+  }
+}
