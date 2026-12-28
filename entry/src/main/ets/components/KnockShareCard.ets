@@ -41,10 +41,11 @@ export struct KnockShareCard {
           .fontColor($r('app.color.ink_secondary'))
         if (this.supported) {
           Row({ space: 6 }) {
-            Circle()
+            Column()
               .width(8)
               .height(8)
-              .fill(this.preparing ? $r('app.color.warning') : $r('app.color.brand_primary'))
+              .borderRadius(4)
+              .backgroundColor(this.preparing ? $r('app.color.warning') : $r('app.color.brand_primary'))
             Text(this.preparing ? $r('app.string.knock_status_preparing') : $r('app.string.knock_status_ready'))
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
