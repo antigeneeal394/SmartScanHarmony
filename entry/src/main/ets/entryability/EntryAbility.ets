@@ -1,12 +1,16 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
-import { window } from '@kit.ArkUI';
+import { UIContext, window } from '@kit.ArkUI';
 import { Logger } from '../common/Logger';
 import { StorageKey } from '../common/Constants';
+import { OcrService } from '../service/OcrService';
+import { KnockShareService } from '../service/KnockShareService';
 
 export default class EntryAbility extends UIAbility {
   private mainWindow: window.Window | null = null;
+  private sysTopPx: number = 0;
+  private cutoutTopPx: number = 0;
 
-  onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+  onCreate(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
@@ -16,6 +20,8 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    OcrService.releaseEngine();
+    KnockShareService.getInstance().destroy();
     Logger.info('EntryAbility', 'Ability onDestroy');
   }
 
@@ -30,31 +36,54 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
+  private toVp(uiContext: UIContext, px: number): number {
+    try {
+      return uiContext.px2vp(px);
+    } catch (err) {
+      Logger.warn('EntryAbility', `px2vp failed: ${JSON.stringify(err)}`);
+      return 0;
+    }
+  }
+
   private configureImmersiveWindow(windowStage: window.WindowStage): void {
     try {
       const mainWindow: window.Window = windowStage.getMainWindowSync();
       this.mainWindow = mainWindow;
+      const uiContext: UIContext = mainWindow.getUIContext();
+
       mainWindow.setWindowLayoutFullScreen(true).catch((err: Error) => {
         Logger.warn('EntryAbility', `setWindowLayoutFullScreen failed: ${err.message}`);
       });
 
       const sysArea: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
       const navArea: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
-      AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, px2vp(sysArea.topRect.height));
-      AppStorage.setOrCreate(StorageKey.BOTTOM_INSET_VP, px2vp(navArea.bottomRect.height));
+      const cutoutArea: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+
+      this.sysTopPx = sysArea.topRect.height;
+      this.cutoutTopPx = cutoutArea.topRect.height;
+      AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, this.toVp(uiContext, Math.max(this.sysTopPx, this.cutoutTopPx)));
+      AppStorage.setOrCreate(StorageKey.BOTTOM_INSET_VP, this.toVp(uiContext, navArea.bottomRect.height));
+      AppStorage.setOrCreate(StorageKey.LEFT_INSET_VP, this.toVp(uiContext, cutoutArea.leftRect.width));
+      AppStorage.setOrCreate(StorageKey.RIGHT_INSET_VP, this.toVp(uiContext, cutoutArea.rightRect.width));
 
       mainWindow.on('avoidAreaChange', (data: window.AvoidAreaOptions) => {
         if (data.type === window.AvoidAreaType.TYPE_SYSTEM) {
-          AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, px2vp(data.area.topRect.height));
+          this.sysTopPx = data.area.topRect.height;
+          AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, this.toVp(uiContext, Math.max(this.sysTopPx, this.cutoutTopPx)));
+        } else if (data.type === window.AvoidAreaType.TYPE_CUTOUT) {
+          this.cutoutTopPx = data.area.topRect.height;
+          AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, this.toVp(uiContext, Math.max(this.sysTopPx, this.cutoutTopPx)));
+          AppStorage.setOrCreate(StorageKey.LEFT_INSET_VP, this.toVp(uiContext, data.area.leftRect.width));
+          AppStorage.setOrCreate(StorageKey.RIGHT_INSET_VP, this.toVp(uiContext, data.area.rightRect.width));
         } else if (data.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
-          AppStorage.setOrCreate(StorageKey.BOTTOM_INSET_VP, px2vp(data.area.bottomRect.height));
+          AppStorage.setOrCreate(StorageKey.BOTTOM_INSET_VP, this.toVp(uiContext, data.area.bottomRect.height));
         }
       });
 
       const props: window.WindowProperties = mainWindow.getWindowProperties();
-      AppStorage.setOrCreate(StorageKey.WINDOW_WIDTH_VP, px2vp(props.windowRect.width));
+      AppStorage.setOrCreate(StorageKey.WINDOW_WIDTH_VP, this.toVp(uiContext, props.windowRect.width));
       mainWindow.on('windowSizeChange', (size: window.Size) => {
-        AppStorage.setOrCreate(StorageKey.WINDOW_WIDTH_VP, px2vp(size.width));
+        AppStorage.setOrCreate(StorageKey.WINDOW_WIDTH_VP, this.toVp(uiContext, size.width));
       });
     } catch (err) {
       Logger.warn('EntryAbility', `configureImmersiveWindow failed: ${JSON.stringify(err)}`);

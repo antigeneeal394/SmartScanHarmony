@@ -28,17 +28,34 @@ export interface GeneratedLongImageResult {
   height: number;
 }
 
+const PHOTO_PICKER_SYSCAP: string = 'SystemCapability.FileManagement.PhotoAccessHelper.Core';
+const FILE_PICKER_SYSCAP: string = 'SystemCapability.FileManagement.UserFileService';
+const SYSTEM_SHARE_SYSCAP: string = 'SystemCapability.Collaboration.SystemShare';
+const PASTEBOARD_SYSCAP: string = 'SystemCapability.MiscServices.Pasteboard';
+
 /**
  * Handles gallery importing, multi-page PDF generation (with compression tiers),
  * vertical long-image stitching, DocumentViewPicker saving, Share Kit system sharing,
  * and pasteboard copying (all HarmonyOS 5.0+ zero-permission APIs).
  */
 export class ExportShareService {
+  private static checkCap(syscap: string): boolean {
+    try {
+      return canIUse(syscap);
+    } catch (err) {
+      Logger.warn('ExportShareService', `canIUse(${syscap}) failed: ${JSON.stringify(err)}`);
+      return false;
+    }
+  }
+
   /**
    * Opens system PhotoViewPicker (no permission required on HarmonyOS 5.0+)
    * and copies selected photos into the app sandbox.
    */
   public static async pickImagesFromGallery(maxCount: number = AppConstants.MAX_BATCH_IMPORT): Promise<string[]> {
+    if (!ExportShareService.checkCap(PHOTO_PICKER_SYSCAP)) {
+      throw new Error('当前设备不支持图库选择器');
+    }
     const options: photoAccessHelper.PhotoSelectOptions = new photoAccessHelper.PhotoSelectOptions();
     options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
     options.maxSelectNumber = maxCount;
@@ -157,6 +174,9 @@ export class ExportShareService {
     suggestedFileName: string,
     suffixChoices: string[]
   ): Promise<boolean> {
+    if (!ExportShareService.checkCap(FILE_PICKER_SYSCAP)) {
+      throw new Error('当前设备不支持文件保存选择器');
+    }
     const saveOptions: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
     saveOptions.newFileNames = [suggestedFileName];
     saveOptions.fileSuffixChoices = suffixChoices;
@@ -205,6 +225,9 @@ export class ExportShareService {
     isPdf: boolean,
     thumbnailPath?: string
   ): Promise<void> {
+    if (!ExportShareService.checkCap(SYSTEM_SHARE_SYSCAP)) {
+      throw new Error('当前设备不支持系统分享面板');
+    }
     const payload: KnockSharePayload = {
       filePath: sandboxPath,
       isPdf: isPdf,
@@ -223,6 +246,9 @@ export class ExportShareService {
     title: string,
     content: string
   ): Promise<void> {
+    if (!ExportShareService.checkCap(SYSTEM_SHARE_SYSCAP)) {
+      throw new Error('当前设备不支持系统分享面板');
+    }
     const shareData: systemShare.SharedData = new systemShare.SharedData({
       utd: utd.UniformDataType.PLAIN_TEXT,
       content: content,
@@ -236,6 +262,9 @@ export class ExportShareService {
   }
 
   public static async copyTextToClipboard(text: string): Promise<void> {
+    if (!ExportShareService.checkCap(PASTEBOARD_SYSCAP)) {
+      throw new Error('当前设备不支持剪贴板服务');
+    }
     const pasteData: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
     const systemPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
     await systemPasteboard.setData(pasteData);

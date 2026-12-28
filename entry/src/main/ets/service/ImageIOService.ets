@@ -303,7 +303,11 @@ export class ImageIOService {
     return await ImageIOService.renderFilterPreviewFromRgba(src, corners, rotation, filter, brightness, contrast);
   }
 
-  /** 基于缓存的预览源 RGBA 直接切换滤镜/微调，跳过磁盘 I/O 与 JPEG 解码实现零卡顿切换。 */
+  /**
+   * 基于缓存的预览源 RGBA 直接切换滤镜/微调，跳过磁盘 I/O 与 JPEG 解码实现零卡顿切换。
+   * 注意：TaskPool 默认 transfer 转移 ArrayBuffer 会使主线程缓存失活（byteLength 变为 0），
+   * 因此此处显式设置 keepSourceBuffer=true（task.setTransferList([])）保留主线程缓存。
+   */
   public static async renderFilterPreviewFromRgba(
     src: RgbaImage,
     corners: QuadCorners,
@@ -313,7 +317,7 @@ export class ImageIOService {
     contrast: number = 0
   ): Promise<image.PixelMap> {
     const filtered: RgbaImage = await ImageIOService.runPipeline(src, corners, rotation, filter, 760,
-      brightness, contrast, taskpool.Priority.HIGH);
+      brightness, contrast, taskpool.Priority.HIGH, true);
     return await ImageIOService.rgbaToPixelMap(filtered);
   }
 
@@ -406,7 +410,8 @@ export class ImageIOService {
     maxSide: number,
     brightness: number,
     contrast: number,
-    priority: taskpool.Priority
+    priority: taskpool.Priority,
+    keepSourceBuffer: boolean = false
   ): Promise<RgbaImage> {
     const task: taskpool.Task = new taskpool.Task(
       processScanPipelineTask,
@@ -418,6 +423,9 @@ export class ImageIOService {
       brightness,
       contrast
     );
+    if (keepSourceBuffer) {
+      task.setTransferList([]);
+    }
     const result: Object = await taskpool.execute(task, priority);
     return result as RgbaImage;
   }

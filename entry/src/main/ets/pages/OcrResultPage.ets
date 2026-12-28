@@ -1,8 +1,8 @@
 import { common } from '@kit.AbilityKit';
-import { promptAction } from '@kit.ArkUI';
 import { StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import { OcrResultRouteParam, defaultScanTitle } from '../model/ScanModels';
 import { ExtractedEntities, OcrFormatter, OcrStats } from '../core/OcrFormatter';
 import { OcrService } from '../service/OcrService';
@@ -49,6 +49,7 @@ export struct OcrResultPage {
       clearTimeout(this.initTimer);
       this.initTimer = -1;
     }
+    OcrService.releaseEngine();
   }
 
   private tryLoadCachedOcr(): boolean {
@@ -78,7 +79,7 @@ export struct OcrResultPage {
       return;
     }
     await DocumentRepository.getInstance().renameDocument(this.routeParam.docId, this.suggestedTitle);
-    promptAction.showToast({ message: `文档已命名为「${this.suggestedTitle}」` });
+    UiFeedback.showToast(this.getUIContext(), `文档已命名为「${this.suggestedTitle}」`);
   }
 
   private async runOcr(fromInit: boolean = false): Promise<void> {
@@ -105,7 +106,7 @@ export struct OcrResultPage {
     const finalText: string = output.formattedText.length > 0 ? output.formattedText : output.rawText;
     this.applyText(finalText);
     if (finalText.length === 0) {
-      promptAction.showToast({ message: '未在图片中检测到文字' });
+      UiFeedback.showToast(this.getUIContext(), '未在图片中检测到文字');
     } else if (this.routeParam.docId.length > 0 && this.routeParam.pageId.length > 0) {
       await DocumentRepository.getInstance().updatePageOcr(
         this.routeParam.docId,
@@ -113,7 +114,7 @@ export struct OcrResultPage {
         finalText
       );
       if (!this.disposed) {
-        promptAction.showToast({ message: '识别完成并已自动关联到文档' });
+        UiFeedback.showToast(this.getUIContext(), '识别完成并已自动关联到文档');
       }
     }
   }
@@ -124,10 +125,10 @@ export struct OcrResultPage {
     }
     try {
       await ExportShareService.copyTextToClipboard(text);
-      promptAction.showToast({ message: hint });
+      UiFeedback.showToast(this.getUIContext(), hint);
     } catch (err) {
       Logger.warn('OcrResultPage', `copy failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '复制失败' });
+      UiFeedback.showToast(this.getUIContext(), '复制失败');
     }
   }
 
@@ -138,22 +139,26 @@ export struct OcrResultPage {
         this.routeParam.pageId,
         this.recognizedText
       );
-      promptAction.showToast({ message: '已保存修改，首页可直接搜索此文本' });
+      UiFeedback.showToast(this.getUIContext(), '已保存修改，首页可直接搜索此文本');
     } else {
-      promptAction.showToast({ message: '当前为独立识别模式，可点击下方导出 TXT' });
+      UiFeedback.showToast(this.getUIContext(), '当前为独立识别模式，可点击下方导出 TXT');
     }
   }
 
   private async exportTxtFile(): Promise<void> {
     if (this.recognizedText.trim().length === 0) {
-      promptAction.showToast({ message: '没有可导出的文本' });
+      UiFeedback.showToast(this.getUIContext(), '没有可导出的文本');
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      UiFeedback.showToast(this.getUIContext(), '无法获取页面上下文');
+      return;
+    }
     const name: string = `${defaultScanTitle('OCR文本')}.txt`;
     const tempPath: string = StorageService.buildExportFilePath(name);
     try {
-      StorageService.writeText(tempPath, this.recognizedText);
+      await StorageService.writeTextAsync(tempPath, this.recognizedText);
       const saved: boolean = await ExportShareService.saveFileToUserDirectory(
         context,
         tempPath,
@@ -161,11 +166,11 @@ export struct OcrResultPage {
         ['文本文件(.txt)|.txt']
       );
       if (saved) {
-        promptAction.showToast({ message: 'TXT 文件已保存' });
+        UiFeedback.showToast(this.getUIContext(), 'TXT 文件已保存');
       }
     } catch (err) {
       Logger.warn('OcrResultPage', `exportTxt failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '导出失败' });
+      UiFeedback.showToast(this.getUIContext(), '导出失败');
     }
   }
 
@@ -173,12 +178,16 @@ export struct OcrResultPage {
     if (this.recognizedText.trim().length === 0) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      UiFeedback.showToast(this.getUIContext(), '无法获取页面上下文');
+      return;
+    }
     try {
       await ExportShareService.sharePlainText(context, 'OCR 识别结果', this.recognizedText);
     } catch (err) {
       Logger.warn('OcrResultPage', `operation cancelled/failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '调起系统分享失败' });
+      UiFeedback.showToast(this.getUIContext(), '调起系统分享失败');
     }
   }
 
@@ -197,8 +206,10 @@ export struct OcrResultPage {
               Text(val)
                 .fontSize(12)
                 .fontColor($r('app.color.brand_accent'))
-                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                .borderRadius(10)
+                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                .constraintSize({ minHeight: 40 })
+                .textAlign(TextAlign.Center)
+                .borderRadius(12)
                 .backgroundColor($r('app.color.brand_accent_soft'))
                 .clickEffect(AppMotion.CLICK_CHIP)
                 .onClick(() => {
@@ -242,11 +253,11 @@ export struct OcrResultPage {
             .layoutWeight(1)
 
           Button('重新识别')
-            .height(32)
+            .height(40)
             .fontSize(12)
             .fontColor($r('app.color.brand_primary'))
             .backgroundColor($r('app.color.brand_primary_soft'))
-            .borderRadius(16)
+            .borderRadius(20)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.runOcr();
@@ -300,12 +311,12 @@ export struct OcrResultPage {
                 .layoutWeight(1)
 
                 Button('设为文档名')
-                  .height(30)
+                  .height(40)
                   .fontSize(12)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(Color.White)
                   .backgroundColor($r('app.color.brand_primary'))
-                  .borderRadius(15)
+                  .borderRadius(20)
                   .clickEffect(AppMotion.CLICK_BTN)
                   .onClick(() => {
                     this.applySuggestedTitle();
@@ -327,10 +338,14 @@ export struct OcrResultPage {
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.brand_primary'))
+                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                .constraintSize({ minHeight: 40 })
+                .textAlign(TextAlign.Center)
+                .borderRadius(12)
                 .clickEffect(AppMotion.CLICK_CHIP)
                 .onClick(() => {
                   this.applyText(OcrFormatter.cleanAndFormat(this.recognizedText));
-                  promptAction.showToast({ message: '已重新整理段落' });
+                  UiFeedback.showToast(this.getUIContext(), '已重新整理段落');
                 })
             }
             .width('100%')

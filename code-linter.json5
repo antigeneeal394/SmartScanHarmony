@@ -12,12 +12,20 @@
   "ruleSet": [
     "plugin:@performance/recommended",
     "plugin:@security/recommended",
+    "plugin:@compatibility/recommended",
+    "plugin:@correctness/recommended",
+    "plugin:@cross-device-app-dev/recommended",
     "plugin:@typescript-eslint/recommended"
   ],
   "rules": {
     "@performance/hp-arkui-use-reusable-component": "warn",
     "@performance/hp-arkui-no-func-as-arg-for-reusable-component": "warn",
     "@performance/hp-arkui-avoid-update-auto-state-var-in-aboutToReuse": "warn",
-    "@performance/hp-arkui-load-on-demand": "warn"
+    "@performance/hp-arkui-load-on-demand": "warn",
+    "@performance/start-window-icon-check": "warn",
+    "@performance/dark-color-mode-check": "warn",
+    "@performance/foreach-args-check": "warn",
+    "@cross-device-app-dev/touch-target-size": "warn",
+    "@cross-device-app-dev/immersive-effect-check": "warn"
   }
 }

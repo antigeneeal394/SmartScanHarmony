@@ -2,7 +2,7 @@ import { AppMotion } from '../common/Motion';
 
 @Component
 export struct EmptyStateView {
-  @Prop icon: string = '📄';
+  @Prop iconSymbol: Resource = $r('sys.symbol.doc_plaintext');
   @Prop title: string = '暂无扫描文档';
   @Prop subtitle: string = '点击下方扫描按钮拍摄纸质文档，或从相册导入照片';
   @Prop actionLabel: string = '立即扫描';
@@ -11,8 +11,9 @@ export struct EmptyStateView {
   build() {
     Column({ space: 12 }) {
       Column() {
-        Text(this.icon)
-          .fontSize(42)
+        SymbolGlyph(this.iconSymbol)
+          .fontSize(40)
+          .fontColor([$r('app.color.brand_primary')])
       }
       .width(92)
       .height(92)

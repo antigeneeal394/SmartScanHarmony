@@ -1,8 +1,7 @@
-import { fileUri } from '@kit.CoreFileKit';
-import { promptAction } from '@kit.ArkUI';
 import { StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import {
   PageAnnotateRouteParam,
   Point2D,
@@ -92,8 +91,7 @@ export struct PageAnnotatePage {
   private dragOffsetY: number = 0;
 
   aboutToAppear(): void {
-    const p: string = this.routeParam.imagePath;
-    this.imageUri = p.startsWith('file://') ? p : (p.length > 0 ? fileUri.getUriFromPath(p) : '');
+    this.imageUri = UiFeedback.toSafeFileUri(this.routeParam.imagePath);
     this.savedSignatures = DocumentRepository.getInstance().getSignatures();
     this.loadDimensions();
   }
@@ -492,7 +490,7 @@ export struct PageAnnotatePage {
 
   private async confirmNewSignature(): Promise<void> {
     if (this.padStrokes.length === 0) {
-      promptAction.showToast({ message: '请先手写签名' });
+      UiFeedback.showToast(this.getUIContext(), '请先手写签名');
       return;
     }
     // 将笔画裁剪并归一化到紧致包围盒，放置到页面上比例更精准
@@ -579,11 +577,11 @@ export struct PageAnnotatePage {
         out.width,
         out.height
       );
-      promptAction.showToast({ message: '已保存修改' });
+      UiFeedback.showToast(this.getUIContext(), '已保存修改');
       this.pageStack.pop();
     } catch (err) {
       Logger.error('PageAnnotatePage', `saveAnnotations failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '保存失败，请重试' });
+      UiFeedback.showToast(this.getUIContext(), '保存失败，请重试');
     } finally {
       this.isSaving = false;
     }
@@ -597,24 +595,18 @@ export struct PageAnnotatePage {
       this.pageStack.pop();
       return true;
     }
-    AlertDialog.show({
-      title: '放弃修改？',
-      message: '当前的签字或涂抹尚未保存，返回后将丢失。',
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '继续编辑',
-        action: () => {}
-      },
-      secondaryButton: {
-        value: '放弃',
-        fontColor: $r('app.color.danger'),
-        action: () => {
-          this.historyCount = 0;
-          this.pageStack.pop();
-        }
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      '放弃修改？',
+      '当前的签字或涂抹尚未保存，返回后将丢失。',
+      '继续编辑',
+      '放弃',
+      true,
+      () => {
+        this.historyCount = 0;
+        this.pageStack.pop();
       }
-    });
+    );
     return true;
   }
 
@@ -627,7 +619,7 @@ export struct PageAnnotatePage {
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
         Blank()
-        Row({ space: 10 }) {
+        Row({ space: 8 }) {
           ForEach(INK_PRESETS, (ink: InkPreset) => {
             Row() {
               Column()
@@ -636,9 +628,9 @@ export struct PageAnnotatePage {
                 .borderRadius(11)
                 .backgroundColor(ink.hex)
             }
-            .width(32)
-            .height(32)
-            .borderRadius(16)
+            .width(40)
+            .height(40)
+            .borderRadius(20)
             .justifyContent(FlexAlign.Center)
             .border({
               width: this.padInkHex === ink.hex ? 2 : 0.6,
@@ -778,12 +770,12 @@ export struct PageAnnotatePage {
             })
 
           Button(this.isSaving ? '保存中...' : '保存')
-            .height(34)
+            .height(40)
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.on_dark_primary'))
             .backgroundColor($r('app.color.brand_primary'))
-            .borderRadius(17)
+            .borderRadius(20)
             .enabled(!this.isSaving)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
@@ -859,9 +851,9 @@ export struct PageAnnotatePage {
                       .fontWeight(FontWeight.Medium)
                       .fontColor($r('app.color.editor_accent'))
                   }
-                  .height(36)
+                  .height(40)
                   .padding({ left: 12, right: 12 })
-                  .borderRadius(18)
+                  .borderRadius(20)
                   .border({ width: 1, color: $r('app.color.editor_accent') })
                   .clickEffect(AppMotion.CLICK_CHIP)
                   .onClick(() => {
@@ -869,33 +861,43 @@ export struct PageAnnotatePage {
                   })
 
                   ForEach(this.savedSignatures, (sig: SavedSignature) => {
-                    Row({ space: 6 }) {
-                      Column()
-                        .width(8)
-                        .height(8)
-                        .borderRadius(4)
-                        .backgroundColor(sig.inkHex)
-                      Text(sig.name)
-                        .fontSize(13)
-                        .fontColor($r('app.color.on_dark_primary'))
-                        .onClick(() => {
-                          this.placeSavedSignature(sig);
-                        })
-                      SymbolGlyph($r('sys.symbol.xmark'))
-                        .fontSize(11)
-                        .fontColor([$r('app.color.on_dark_tertiary')])
-                        .padding({ left: 4, right: 2 })
-                        .clickEffect(AppMotion.CLICK_BTN)
-                        .accessibilityText(`删除${sig.name}`)
-                        .onClick(() => {
-                          this.deleteSavedSig(sig.id);
-                        })
+                    Row() {
+                      Row({ space: 6 }) {
+                        Column()
+                          .width(8)
+                          .height(8)
+                          .borderRadius(4)
+                          .backgroundColor(sig.inkHex)
+                        Text(sig.name)
+                          .fontSize(13)
+                          .fontColor($r('app.color.on_dark_primary'))
+                      }
+                      .height(40)
+                      .padding({ left: 12, right: 6 })
+                      .clickEffect(AppMotion.CLICK_CHIP)
+                      .onClick(() => {
+                        this.placeSavedSignature(sig);
+                      })
+
+                      Row() {
+                        SymbolGlyph($r('sys.symbol.xmark'))
+                          .fontSize(11)
+                          .fontColor([$r('app.color.on_dark_tertiary')])
+                      }
+                      .width(32)
+                      .height(40)
+                      .justifyContent(FlexAlign.Center)
+                      .responseRegion({ x: -4, y: 0, width: 40, height: 40 })
+                      .clickEffect(AppMotion.CLICK_BTN)
+                      .accessibilityText(`删除${sig.name}`)
+                      .onClick(() => {
+                        this.deleteSavedSig(sig.id);
+                      })
                     }
-                    .height(36)
-                    .padding({ left: 10, right: 10 })
-                    .borderRadius(18)
+                    .height(40)
+                    .padding({ right: 4 })
+                    .borderRadius(20)
                     .backgroundColor($r('app.color.editor_busy_bg'))
-                    .clickEffect(AppMotion.CLICK_CHIP)
                   }, (sig: SavedSignature) => sig.id)
                 }
                 .padding({ left: 14, right: 14 })
@@ -922,7 +924,9 @@ export struct PageAnnotatePage {
                   Text('移除')
                     .fontSize(12)
                     .fontColor($r('app.color.danger'))
-                    .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+                    .padding({ left: 10, right: 8, top: 8, bottom: 8 })
+                    .constraintSize({ minHeight: 40 })
+                    .textAlign(TextAlign.Center)
                     .clickEffect(AppMotion.CLICK_BTN)
                     .onClick(() => {
                       this.removeSelectedSignature();
@@ -950,8 +954,10 @@ export struct PageAnnotatePage {
                     .fontSize(13)
                     .fontWeight(this.brushSizeIdx === idx ? FontWeight.Bold : FontWeight.Regular)
                     .fontColor(this.brushSizeIdx === idx ? $r('app.color.editor_bg') : $r('app.color.on_dark_primary'))
-                    .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-                    .borderRadius(14)
+                    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+                    .constraintSize({ minHeight: 40 })
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(20)
                     .backgroundColor(this.brushSizeIdx === idx ? $r('app.color.editor_accent') : $r('app.color.editor_busy_bg'))
                     .animation({ duration: 150, curve: Curve.EaseOut })
                     .clickEffect(AppMotion.CLICK_CHIP)
@@ -966,7 +972,9 @@ export struct PageAnnotatePage {
                   Text('清空')
                     .fontSize(12)
                     .fontColor($r('app.color.on_dark_tertiary'))
-                    .padding(6)
+                    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                    .constraintSize({ minHeight: 40 })
+                    .textAlign(TextAlign.Center)
                     .clickEffect(AppMotion.CLICK_BTN)
                     .onClick(() => {
                       this.resetAll();

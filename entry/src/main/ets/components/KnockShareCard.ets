@@ -8,9 +8,20 @@
  */
 @Component
 export struct KnockShareCard {
-  @Prop supported: boolean = false;
+  @Prop @Watch('syncAnim') supported: boolean = false;
   @Prop preparing: boolean = false;
+  @Prop @Watch('syncAnim') active: boolean = true;
   @State private nudged: boolean = false;
+  private visible: boolean = false;
+
+  aboutToDisappear(): void {
+    this.visible = false;
+    this.nudged = false;
+  }
+
+  private syncAnim(): void {
+    this.nudged = this.supported && this.active && this.visible;
+  }
 
   build() {
     Row({ space: 14 }) {
@@ -26,9 +37,12 @@ export struct KnockShareCard {
       .backgroundColor($r('app.color.brand_primary_soft'))
       .opacity(this.supported ? 1 : 0.5)
       .onAppear(() => {
-        if (this.supported) {
-          this.nudged = true;
-        }
+        this.visible = true;
+        this.syncAnim();
+      })
+      .onDisappear(() => {
+        this.visible = false;
+        this.nudged = false;
       })
 
       Column({ space: 4 }) {
@@ -67,7 +81,7 @@ export struct KnockShareCard {
     .accessibilityGroup(true)
   }
 
-  /** 简化的手机轮廓：左机顶部右倾、右机顶部左倾，循环靠拢模拟“顶部轻碰”。 */
+  /** 简化的手机轮廓：左机顶部右倾、右机顶部左倾，仅在可见且激活时循环靠拢模拟“顶部轻碰”。 */
   @Builder
   private phoneShape(isLeft: boolean) {
     Column() {
@@ -85,11 +99,15 @@ export struct KnockShareCard {
     .backgroundColor($r('app.color.surface_card'))
     .rotate({ angle: isLeft ? 14 : -14 })
     .translate({ x: this.nudged ? (isLeft ? 3 : -3) : (isLeft ? -2 : 2) })
-    .animation({
+    .animation(this.nudged ? {
       duration: 700,
       curve: Curve.EaseInOut,
       iterations: -1,
       playMode: PlayMode.Alternate
+    } : {
+      duration: 180,
+      curve: Curve.EaseOut,
+      iterations: 1
     })
   }
 }

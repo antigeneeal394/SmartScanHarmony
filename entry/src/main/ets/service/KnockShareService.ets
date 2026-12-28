@@ -99,6 +99,22 @@ export class KnockShareService {
     this.syncListening();
   }
 
+  /** 应用销毁时调用：释放碰一碰监听与前后台状态观察者，防止回调泄漏。 */
+  public destroy(): void {
+    this.ownerId = '';
+    this.provider = null;
+    this.resultListener = null;
+    this.syncListening();
+    if (this.appStateContext !== null) {
+      try {
+        this.appStateContext.off('applicationStateChange', appStateCallback);
+      } catch (err) {
+        Logger.warn(TAG, `off applicationStateChange failed: ${JSON.stringify(err)}`);
+      }
+      this.appStateContext = null;
+    }
+  }
+
   public isListening(): boolean {
     return this.listening;
   }
@@ -111,12 +127,22 @@ export class KnockShareService {
 
   /** 构造文件类分享数据：碰一碰与系统分享面板共用。 */
   public static buildFileSharedData(payload: KnockSharePayload, title?: string): systemShare.SharedData {
+    let mainUri: string = payload.filePath;
+    try {
+      mainUri = fileUri.getUriFromPath(payload.filePath);
+    } catch (err) {
+      Logger.warn(TAG, `getUriFromPath main failed: ${JSON.stringify(err)}`);
+    }
     const record: systemShare.SharedRecord = {
       utd: payload.isPdf ? utd.UniformDataType.PDF : utd.UniformDataType.JPEG,
-      uri: fileUri.getUriFromPath(payload.filePath)
+      uri: mainUri
     };
     if (payload.thumbnailPath.length > 0 && KnockShareService.fileExists(payload.thumbnailPath)) {
-      record.thumbnailUri = fileUri.getUriFromPath(payload.thumbnailPath);
+      try {
+        record.thumbnailUri = fileUri.getUriFromPath(payload.thumbnailPath);
+      } catch (err) {
+        Logger.warn(TAG, `getUriFromPath thumb failed: ${JSON.stringify(err)}`);
+      }
     }
     if (title !== undefined && title.length > 0) {
       record.title = title;

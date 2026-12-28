@@ -1,9 +1,8 @@
 import { common } from '@kit.AbilityKit';
-import { fileUri } from '@kit.CoreFileKit';
-import { promptAction } from '@kit.ArkUI';
 import { StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import {
   PdfCompressionLevel,
   PdfPreviewRouteParam,
@@ -17,9 +16,48 @@ import { ExportShareService, GeneratedPdfResult } from '../service/ExportShareSe
 import { KnockSharePayload, KnockShareService } from '../service/KnockShareService';
 import { KnockShareCard } from '../components/KnockShareCard';
 
+interface PdfPreviewPageItem {
+  id: string;
+  index: number;
+  uri: string;
+}
+
+class PdfPreviewPageDataSource implements IDataSource {
+  private items: PdfPreviewPageItem[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  public totalCount(): number {
+    return this.items.length;
+  }
+
+  public getData(index: number): PdfPreviewPageItem {
+    return this.items[index];
+  }
+
+  public registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  public unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx: number = this.listeners.indexOf(listener);
+    if (idx >= 0) {
+      this.listeners.splice(idx, 1);
+    }
+  }
+
+  public setItems(next: PdfPreviewPageItem[]): void {
+    this.items = next;
+    for (let i = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded();
+    }
+  }
+}
+
 /**
  * Generated PDF summary, 3-tier size compression (高清 / 标准 / 小体积),
- * page thumbnail preview, knock-to-share, save-to-public-folder, and Share Kit panel.
+ * on-demand LazyForEach page preview, knock-to-share, save-to-public-folder, and Share Kit panel.
  */
 @Component
 export struct PdfPreviewPage {
@@ -34,27 +72,52 @@ export struct PdfPreviewPage {
     fileSizeBytes: 0
   };
   @State doc: ScanDocument | null = null;
+  @State pagePreviewCount: number = 0;
+  @State pageSizeText: string = 'A4';
   @State knockSupported: boolean = false;
+  @State pageVisible: boolean = true;
   @State activePdfPath: string = '';
   @State activeFileSizeBytes: number = 0;
   @State compression: PdfCompressionLevel = PdfCompressionLevel.HIGH;
   @State isRebuilding: boolean = false;
+  private pageDataSource: PdfPreviewPageDataSource = new PdfPreviewPageDataSource();
   private knockOwnerId: string = '';
   private cachedPaths: Map<PdfCompressionLevel, string> = new Map<PdfCompressionLevel, string>();
   private cachedSizes: Map<PdfCompressionLevel, number> = new Map<PdfCompressionLevel, number>();
 
   aboutToAppear(): void {
-    this.doc = DocumentRepository.getInstance().getDocumentById(this.routeParam.docId);
+    const repo: DocumentRepository = DocumentRepository.getInstance();
+    this.doc = repo.getDocumentById(this.routeParam.docId);
+    this.pageSizeText = repo.getSettings().pageSize;
     this.activePdfPath = this.routeParam.pdfPath;
     this.activeFileSizeBytes = this.routeParam.fileSizeBytes;
     this.cachedPaths.set(PdfCompressionLevel.HIGH, this.routeParam.pdfPath);
     this.cachedSizes.set(PdfCompressionLevel.HIGH, this.routeParam.fileSizeBytes);
     this.knockSupported = KnockShareService.isSupported();
     this.knockOwnerId = `pdf_${this.routeParam.docId}_${this.routeParam.pdfPath}`;
+    this.rebuildPreviewItems();
   }
 
   aboutToDisappear(): void {
+    this.pageVisible = false;
     KnockShareService.getInstance().unregister(this.knockOwnerId);
+  }
+
+  private rebuildPreviewItems(): void {
+    const items: PdfPreviewPageItem[] = [];
+    if (this.doc !== null) {
+      for (let i = 0; i < this.doc.pages.length; i++) {
+        const page: ScanPage = this.doc.pages[i];
+        const raw: string = page.processedPath.length > 0 ? page.processedPath : page.originalPath;
+        items.push({
+          id: `${page.id}_${i}`,
+          index: i,
+          uri: UiFeedback.toSafeFileUri(raw)
+        });
+      }
+    }
+    this.pageDataSource.setItems(items);
+    this.pagePreviewCount = items.length;
   }
 
   /** 页面可见时注册碰一碰：直接发送当前清晰度对应的 PDF。 */
@@ -62,7 +125,10 @@ export struct PdfPreviewPage {
     if (!this.knockSupported) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      return;
+    }
     KnockShareService.getInstance().register(context, this.knockOwnerId, this.provideKnockPayload, this.onKnockResult);
   }
 
@@ -74,9 +140,10 @@ export struct PdfPreviewPage {
   };
 
   private onKnockResult = (success: boolean): void => {
-    promptAction.showToast({
-      message: success ? $r('app.string.knock_sent_toast') : $r('app.string.knock_failed_toast')
-    });
+    UiFeedback.showToast(
+      this.getUIContext(),
+      success ? $r('app.string.knock_sent_toast') : $r('app.string.knock_failed_toast')
+    );
   };
 
   private getFirstPagePath(): string {
@@ -85,11 +152,6 @@ export struct PdfPreviewPage {
     }
     const first: ScanPage = this.doc.pages[0];
     return first.processedPath.length > 0 ? first.processedPath : first.originalPath;
-  }
-
-  private getImageUri(page: ScanPage): string {
-    const p: string = page.processedPath.length > 0 ? page.processedPath : page.originalPath;
-    return p.startsWith('file://') ? p : fileUri.getUriFromPath(p);
   }
 
   private async switchCompression(level: PdfCompressionLevel): Promise<void> {
@@ -114,10 +176,13 @@ export struct PdfPreviewPage {
         this.activePdfPath = result.pdfPath;
         this.activeFileSizeBytes = result.fileSizeBytes;
       }
-      promptAction.showToast({ message: `已切换为${getCompressionLabel(level)}（${formatFileSize(result.fileSizeBytes)}）` });
+      UiFeedback.showToast(
+        this.getUIContext(),
+        `已切换为${getCompressionLabel(level)}（${formatFileSize(result.fileSizeBytes)}）`
+      );
     } catch (err) {
       Logger.error('PdfPreviewPage', `recompress failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '压缩生成失败，请重试' });
+      UiFeedback.showToast(this.getUIContext(), '压缩生成失败，请重试');
     } finally {
       this.isRebuilding = false;
     }
@@ -127,7 +192,11 @@ export struct PdfPreviewPage {
     if (this.isRebuilding || this.activePdfPath.length === 0) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      UiFeedback.showToast(this.getUIContext(), '无法获取页面上下文');
+      return;
+    }
     const safeName: string = `${this.routeParam.title.replace(/[\\/:*?"<>|]/g, '_')}.pdf`;
     try {
       const ok: boolean = await ExportShareService.saveFileToUserDirectory(
@@ -137,11 +206,11 @@ export struct PdfPreviewPage {
         ['PDF文档(.pdf)|.pdf']
       );
       if (ok) {
-        promptAction.showToast({ message: `已保存 ${safeName}` });
+        UiFeedback.showToast(this.getUIContext(), `已保存 ${safeName}`);
       }
     } catch (err) {
       Logger.warn('PdfPreviewPage', `savePdf failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '保存 PDF 失败' });
+      UiFeedback.showToast(this.getUIContext(), '保存 PDF 失败');
     }
   }
 
@@ -149,7 +218,11 @@ export struct PdfPreviewPage {
     if (this.isRebuilding || this.activePdfPath.length === 0) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      UiFeedback.showToast(this.getUIContext(), '无法获取页面上下文');
+      return;
+    }
     try {
       await ExportShareService.shareSandboxFile(
         context,
@@ -160,7 +233,7 @@ export struct PdfPreviewPage {
       );
     } catch (err) {
       Logger.warn('PdfPreviewPage', `sharePdf failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: $r('app.string.share_panel_failed') });
+      UiFeedback.showToast(this.getUIContext(), $r('app.string.share_panel_failed'));
     }
   }
 
@@ -172,8 +245,8 @@ export struct PdfPreviewPage {
       .fontColor(this.compression === level ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
       .textAlign(TextAlign.Center)
       .layoutWeight(1)
-      .constraintSize({ minHeight: 38 })
-      .borderRadius(19)
+      .constraintSize({ minHeight: 40 })
+      .borderRadius(20)
       .backgroundColor(this.compression === level ? $r('app.color.brand_primary_soft') : $r('app.color.surface_input'))
       .border({
         width: this.compression === level ? 1.2 : 0.5,
@@ -216,8 +289,9 @@ export struct PdfPreviewPage {
         .backgroundColor($r('app.color.surface_card'))
         .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
 
-        Scroll() {
-          Column({ space: 14 }) {
+        // 统一 List + LazyForEach + cachedCount(2) 按需加载多页预览图，满足长列表性能规范
+        List({ space: 14 }) {
+          ListItem() {
             // PDF Summary Card
             Column({ space: 12 }) {
               Row({ space: 14 }) {
@@ -247,7 +321,7 @@ export struct PdfPreviewPage {
                   )
                     .fontSize(13)
                     .fontColor(this.isRebuilding ? $r('app.color.warning') : $r('app.color.ink_secondary'))
-                  Text(`纸张：${DocumentRepository.getInstance().getSettings().pageSize} · 标准 PDF 1.4`)
+                  Text(`纸张：${this.pageSizeText} · 标准 PDF 1.4`)
                     .fontSize(12)
                     .fontColor($r('app.color.brand_primary'))
                 }
@@ -269,22 +343,32 @@ export struct PdfPreviewPage {
             .borderRadius(16)
             .backgroundColor($r('app.color.surface_card'))
             .border({ width: 0.6, color: $r('app.color.border_subtle') })
+          }
 
-            // 碰一碰分享引导：本页可见期间与对方手机顶部轻碰即可发送该 PDF
-            if (this.knockSupported) {
-              KnockShareCard({ supported: true, preparing: this.isRebuilding })
+          // 碰一碰分享引导：本页可见期间与对方手机顶部轻碰即可发送该 PDF
+          if (this.knockSupported) {
+            ListItem() {
+              KnockShareCard({
+                supported: true,
+                preparing: this.isRebuilding,
+                active: this.pageVisible
+              })
             }
+          }
 
-            if (this.doc !== null && this.doc.pages.length > 0) {
+          if (this.pagePreviewCount > 0) {
+            ListItem() {
               Text('页面预览')
                 .fontSize(14)
                 .fontWeight(FontWeight.Bold)
                 .fontColor($r('app.color.ink_primary'))
                 .width('100%')
+            }
 
-              ForEach(this.doc.pages, (page: ScanPage, idx: number) => {
+            LazyForEach(this.pageDataSource, (item: PdfPreviewPageItem) => {
+              ListItem() {
                 Column({ space: 6 }) {
-                  Image(this.getImageUri(page))
+                  Image(item.uri)
                     .width('100%')
                     .constraintSize({ maxHeight: 420 })
                     .objectFit(ImageFit.Contain)
@@ -293,7 +377,7 @@ export struct PdfPreviewPage {
                     .draggable(false)
                     .backgroundColor(Color.White)
                     .borderRadius(8)
-                  Text(`第 ${idx + 1} / ${this.routeParam.pageCount} 页`)
+                  Text(`第 ${item.index + 1} / ${this.routeParam.pageCount} 页`)
                     .fontSize(12)
                     .fontColor($r('app.color.ink_tertiary'))
                 }
@@ -302,13 +386,14 @@ export struct PdfPreviewPage {
                 .borderRadius(14)
                 .backgroundColor($r('app.color.surface_card'))
                 .border({ width: 0.6, color: $r('app.color.border_subtle') })
-              }, (page: ScanPage, idx: number) => `${page.id}_${idx}`)
-            }
+              }
+            }, (item: PdfPreviewPageItem) => item.id)
           }
-          .padding(16)
         }
+        .cachedCount(2)
         .layoutWeight(1)
         .width('100%')
+        .padding(16)
         .scrollBar(BarState.Off)
 
         Row({ space: 12 }) {
@@ -352,9 +437,11 @@ export struct PdfPreviewPage {
     }
     .hideTitleBar(true)
     .onShown(() => {
+      this.pageVisible = true;
       this.registerKnock();
     })
     .onHidden(() => {
+      this.pageVisible = false;
       KnockShareService.getInstance().unregister(this.knockOwnerId);
     })
   }

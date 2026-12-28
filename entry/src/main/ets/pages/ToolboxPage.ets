@@ -1,4 +1,3 @@
-import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import {
   BookSplitRouteParam,
@@ -14,13 +13,14 @@ import { DocumentRepository } from '../service/DocumentRepository';
 import { ExportShareService } from '../service/ExportShareService';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 
 /**
  * 效率工具箱（精简去重版）：
  * - 顶部主卡片：AI 智能文档扫描（移除底部重复的"极速连续扫描"入口）；
  * - 扫描与识别：相册导入矫正 / OCR 文字提取 / 证件 1:1 合成 / 拍表格转 Excel；
  * - 文档处理：书页对开拆分（双页拍一变二） / 多文档合并；
- * - 全页图标统一为 HarmonyOS SymbolGlyph。
+ * - 全页图标统一为 HarmonyOS SymbolGlyph，采用自适应双列布局，兼容大字体与折叠屏。
  */
 @Component
 export struct ToolboxPage {
@@ -56,7 +56,7 @@ export struct ToolboxPage {
       this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
     } catch (err) {
       Logger.warn('ToolboxPage', `importAndCrop cancelled/failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未选择图片' });
+      UiFeedback.showToast(this.getUIContext(), '未选择图片');
     } finally {
       this.isPicking = false;
     }
@@ -80,7 +80,7 @@ export struct ToolboxPage {
       this.pageStack.pushPathByName(RouteName.OCR_RESULT, param);
     } catch (err) {
       Logger.warn('ToolboxPage', `importForOcr cancelled/failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未选择图片' });
+      UiFeedback.showToast(this.getUIContext(), '未选择图片');
     } finally {
       this.isPicking = false;
     }
@@ -103,7 +103,7 @@ export struct ToolboxPage {
       this.pageStack.pushPathByName(RouteName.BOOK_SPLIT, param);
     } catch (err) {
       Logger.warn('ToolboxPage', `importForBookSplit cancelled/failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未选择图片' });
+      UiFeedback.showToast(this.getUIContext(), '未选择图片');
     } finally {
       this.isPicking = false;
     }
@@ -112,7 +112,7 @@ export struct ToolboxPage {
   private openMergePicker(): void {
     this.allDocs = DocumentRepository.getInstance().getAllDocuments();
     if (this.allDocs.length < 2) {
-      promptAction.showToast({ message: '至少需要 2 份文档才能合并' });
+      UiFeedback.showToast(this.getUIContext(), '至少需要 2 份文档才能合并');
       return;
     }
     this.selectedMergeIds = [];
@@ -131,7 +131,7 @@ export struct ToolboxPage {
 
   private async executeMerge(): Promise<void> {
     if (this.selectedMergeIds.length < 2) {
-      promptAction.showToast({ message: '请至少勾选 2 份文档' });
+      UiFeedback.showToast(this.getUIContext(), '请至少勾选 2 份文档');
       return;
     }
     const merged = await DocumentRepository.getInstance().mergeDocuments(
@@ -140,7 +140,7 @@ export struct ToolboxPage {
     );
     this.showMergeSheet = false;
     if (merged !== null) {
-      promptAction.showToast({ message: `已合并 ${merged.pages.length} 页` });
+      UiFeedback.showToast(this.getUIContext(), `已合并 ${merged.pages.length} 页`);
       const param: DocumentDetailRouteParam = { docId: merged.id };
       this.pageStack.pushPathByName(RouteName.DOCUMENT_DETAIL, param);
     }
@@ -192,12 +192,14 @@ export struct ToolboxPage {
           .fontSize(12)
           .fontColor($r('app.color.ink_secondary'))
           .lineHeight(17)
-          .maxLines(2)
+          .maxLines(3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
+    .constraintSize({ minHeight: 136 })
     .padding(14)
     .borderRadius(16)
     .backgroundColor($r('app.color.surface_card'))
@@ -248,6 +250,7 @@ export struct ToolboxPage {
               .layoutWeight(1)
             }
             .width('100%')
+            .constraintSize({ minHeight: 52 })
             .padding(12)
             .borderRadius(12)
             .backgroundColor($r('app.color.surface_card'))
@@ -256,7 +259,7 @@ export struct ToolboxPage {
               this.toggleMergeId(doc.id);
             })
           }
-        }, (doc: ScanDocument) => `${doc.id}_${this.selectedMergeIds.indexOf(doc.id)}`)
+        }, (doc: ScanDocument) => doc.id)
       }
       .height(260)
       .width('100%')
@@ -314,12 +317,12 @@ export struct ToolboxPage {
           .layoutWeight(1)
 
           Button('立即拍摄')
-            .height(36)
+            .height(40)
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.brand_primary'))
             .backgroundColor(Color.White)
-            .borderRadius(18)
+            .borderRadius(20)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.openAiScan(ScanLaunchMode.DOCUMENT);
@@ -333,81 +336,93 @@ export struct ToolboxPage {
           colors: [['#0A9E7D', 0.0], ['#0F766E', 0.6], ['#1D4ED8', 1.0]]
         })
 
-        // 扫描与识别
+        // 扫描与识别（自适应高度，适配大字体模式不截断）
         Text('扫描与识别')
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
           .width('100%')
 
-        Grid() {
-          GridItem() {
-            this.toolCard(
-              $r('sys.symbol.picture'),
-              $r('app.color.brand_accent'),
-              '图片转扫描件',
-              '相册批量导入、四点透视矫正与亮度对比度微调',
-              $r('app.color.tint_blue'),
-              '离线',
-              () => {
-                this.importAndCrop();
-              }
-            )
-          }
-          GridItem() {
-            this.toolCard(
-              $r('sys.symbol.doc_plaintext'),
-              $r('app.color.brand_primary'),
-              'OCR 文字提取',
-              '端侧离线识别中英日韩文字，自动提取电话与日期',
-              $r('app.color.tint_green'),
-              '端侧AI',
-              () => {
-                this.importForOcr();
-              }
-            )
-          }
-          GridItem() {
-            this.toolCard(
-              $r('sys.symbol.person_crop_circle_fill'),
-              $r('app.color.badge_id'),
-              '证件 1:1 合成',
-              '身份证正反面拼排 A4，支持防盗斜纹水印保护',
-              $r('app.color.tint_purple'),
-              '常用',
-              () => {
-                this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
-              }
-            )
-          }
-          GridItem() {
-            this.toolCard(
-              $r('sys.symbol.grid'),
-              $r('app.color.badge_sheet'),
-              '拍表格转 Excel',
-              '识别纸质表格行列结构并直接导出表格文件',
-              $r('app.color.tint_orange'),
-              '系统Kit',
-              () => {
-                this.openAiScan(ScanLaunchMode.SHEET);
-              }
-            )
-          }
-        }
-        .columnsTemplate('1fr 1fr')
-        .columnsGap(12)
-        .rowsGap(12)
-        .height(292)
+        Column({ space: 12 }) {
+          Row({ space: 12 }) {
+            Column() {
+              this.toolCard(
+                $r('sys.symbol.picture'),
+                $r('app.color.brand_accent'),
+                '图片转扫描件',
+                '相册批量导入、四点透视矫正与亮度对比度微调',
+                $r('app.color.tint_blue'),
+                '离线',
+                () => {
+                  this.importAndCrop();
+                }
+              )
+            }
+            .layoutWeight(1)
 
-        // 文档处理（无重复入口）
+            Column() {
+              this.toolCard(
+                $r('sys.symbol.doc_plaintext'),
+                $r('app.color.brand_primary'),
+                'OCR 文字提取',
+                '端侧离线识别中英日韩文字，自动提取电话与日期',
+                $r('app.color.tint_green'),
+                '端侧AI',
+                () => {
+                  this.importForOcr();
+                }
+              )
+            }
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+
+          Row({ space: 12 }) {
+            Column() {
+              this.toolCard(
+                $r('sys.symbol.person_crop_circle_fill'),
+                $r('app.color.badge_id'),
+                '证件 1:1 合成',
+                '身份证正反面拼排 A4，支持防盗斜纹水印保护',
+                $r('app.color.tint_purple'),
+                '常用',
+                () => {
+                  this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
+                }
+              )
+            }
+            .layoutWeight(1)
+
+            Column() {
+              this.toolCard(
+                $r('sys.symbol.grid'),
+                $r('app.color.badge_sheet'),
+                '拍表格转 Excel',
+                '识别纸质表格行列结构并直接导出表格文件',
+                $r('app.color.tint_orange'),
+                '系统Kit',
+                () => {
+                  this.openAiScan(ScanLaunchMode.SHEET);
+                }
+              )
+            }
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+        }
+        .width('100%')
+
+        // 文档处理（无重复入口，自适应高度）
         Text('文档处理')
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
           .width('100%')
 
-        Grid() {
-          GridItem() {
+        Row({ space: 12 }) {
+          Column() {
             this.toolCard(
               $r('sys.symbol.rectangle_split_2x1'),
               $r('app.color.brand_primary'),
@@ -420,7 +435,9 @@ export struct ToolboxPage {
               }
             )
           }
-          GridItem() {
+          .layoutWeight(1)
+
+          Column() {
             this.toolCard(
               $r('sys.symbol.plus_square_on_square'),
               $r('app.color.badge_pdf'),
@@ -433,11 +450,10 @@ export struct ToolboxPage {
               }
             )
           }
+          .layoutWeight(1)
         }
-        .columnsTemplate('1fr 1fr')
-        .columnsGap(12)
-        .rowsGap(12)
-        .height(140)
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
       }
       .padding({ left: 16, right: 16, bottom: 28 })
     }

@@ -1,8 +1,7 @@
-import { fileUri } from '@kit.CoreFileKit';
-import { promptAction } from '@kit.ArkUI';
 import { FolderId, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import {
   DocumentDetailRouteParam,
   ScanFilterType,
@@ -49,22 +48,19 @@ export struct IdCardScanPage {
       }
     } catch (err) {
       Logger.warn('IdCardScanPage', `operation cancelled/failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未选择图片' });
+      UiFeedback.showToast(this.getUIContext(), '未选择图片');
     } finally {
       this.isPicking = false;
     }
   }
 
   private toDisplayUri(path: string): string {
-    if (path.length === 0) {
-      return '';
-    }
-    return path.startsWith('file://') ? path : fileUri.getUriFromPath(path);
+    return UiFeedback.toSafeFileUri(path);
   }
 
   private async composeAndSave(): Promise<void> {
     if (this.frontPath.length === 0 && this.backPath.length === 0) {
-      promptAction.showToast({ message: '请至少导入证件正面或反面照片' });
+      UiFeedback.showToast(this.getUIContext(), '请至少导入证件正面或反面照片');
       return;
     }
     if (this.isGenerating) {
@@ -95,12 +91,12 @@ export struct IdCardScanPage {
         [page],
         FolderId.ID_CARDS
       );
-      promptAction.showToast({ message: 'A4 证件复印件已生成' });
+      UiFeedback.showToast(this.getUIContext(), 'A4 证件复印件已生成');
       const param: DocumentDetailRouteParam = { docId: created.id };
       this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
     } catch (err) {
       Logger.error('IdCardScanPage', `composeAndSave failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '合成失败，请重试' });
+      UiFeedback.showToast(this.getUIContext(), '合成失败，请重试');
     } finally {
       this.isGenerating = false;
     }
@@ -169,8 +165,10 @@ export struct IdCardScanPage {
       .fontSize(13)
       .fontWeight(this.selectedFilter === filter ? FontWeight.Bold : FontWeight.Regular)
       .fontColor(this.selectedFilter === filter ? Color.White : $r('app.color.ink_secondary'))
-      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-      .borderRadius(16)
+      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+      .constraintSize({ minHeight: 40 })
+      .textAlign(TextAlign.Center)
+      .borderRadius(20)
       .backgroundColor(
         this.selectedFilter === filter
           ? $r('app.color.brand_primary')

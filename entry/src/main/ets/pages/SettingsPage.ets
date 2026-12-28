@@ -1,9 +1,9 @@
 import { common } from '@kit.AbilityKit';
 import { taskpool } from '@kit.ArkTS';
-import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import { computeDirBytesTask } from '../service/ConcurrentTasks';
 import {
   AppSettings,
@@ -23,6 +23,7 @@ export struct SettingsPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.SETTINGS_VERSION) @Watch('loadSettings') settingsVersion: number = 0;
+  @StorageProp(StorageKey.DOCS_VERSION) @Watch('refreshStorage') docsVersion: number = 0;
   @State settings: AppSettings = createDefaultSettings();
   @State scansBytes: number = 0;
   @State exportsBytes: number = 0;
@@ -51,52 +52,41 @@ export struct SettingsPage {
   }
 
   private confirmClearAll(): void {
-    AlertDialog.show({
-      title: '清除全部数据',
-      message: '将永久删除本机所有扫描文档、识别文字与导出文件，且无法恢复。',
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '取消',
-        action: () => {
-        }
-      },
-      secondaryButton: {
-        value: '全部删除',
-        fontColor: $r('app.color.danger'),
-        action: async () => {
-          await DocumentRepository.getInstance().clearAllDocuments();
-          await this.refreshStorage();
-          promptAction.showToast({ message: '已清除全部数据' });
-        }
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      '清除全部数据',
+      '将永久删除本机所有扫描文档、识别文字与导出文件，且无法恢复。',
+      '取消',
+      '全部删除',
+      true,
+      async () => {
+        await DocumentRepository.getInstance().clearAllDocuments();
+        await this.refreshStorage();
+        UiFeedback.showToast(this.getUIContext(), '已清除全部数据');
       }
-    });
+    );
   }
 
   /** 撤回隐私同意：清除同意状态并退出应用，下次启动重新弹出隐私政策。 */
   private confirmWithdrawConsent(): void {
-    AlertDialog.show({
-      title: '撤回隐私政策同意',
-      message: '撤回后将退出应用，下次打开需要重新阅读并同意《隐私政策》后才能继续使用。本机已保存的文档不会被删除。',
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '取消',
-        action: () => {
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      '撤回隐私政策同意',
+      '撤回后将退出应用，下次打开需要重新阅读并同意《隐私政策》后才能继续使用。本机已保存的文档不会被删除。',
+      '取消',
+      '撤回并退出',
+      true,
+      async () => {
+        const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+        if (context === null) {
+          return;
         }
-      },
-      secondaryButton: {
-        value: '撤回并退出',
-        fontColor: $r('app.color.danger'),
-        action: async () => {
-          const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-          await DocumentRepository.getInstance().setPrivacyAgreed(context, false);
-          context.terminateSelf().catch((err: Error) => {
-            Logger.warn('SettingsPage', `terminateSelf failed: ${err.message}`);
-          });
-        }
+        await DocumentRepository.getInstance().setPrivacyAgreed(context, false);
+        context.terminateSelf().catch((err: Error) => {
+          Logger.warn('SettingsPage', `terminateSelf failed: ${err.message}`);
+        });
       }
-    });
+    );
   }
 
   @Builder
@@ -111,8 +101,8 @@ export struct SettingsPage {
         .fontColor([$r('app.color.ink_tertiary')])
     }
     .width('100%')
-    .height(52)
-    .padding({ left: 14, right: 14 })
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .clickEffect(AppMotion.CLICK_CARD)
     .accessibilityText(label)
     .onClick(() => {
@@ -194,6 +184,7 @@ export struct SettingsPage {
         .fontColor([$r('app.color.ink_tertiary')])
     }
     .width('100%')
+    .constraintSize({ minHeight: 52 })
     .padding({ left: 14, right: 14, top: 13, bottom: 13 })
     .clickEffect(AppMotion.CLICK_CARD)
     .onClick(() => {
@@ -250,7 +241,7 @@ export struct SettingsPage {
             next.watermarkText = this.watermarkDraft.trim();
             this.save(next);
             this.showWatermarkSheet = false;
-            promptAction.showToast({ message: '水印设置已保存' });
+            UiFeedback.showToast(this.getUIContext(), '水印设置已保存');
           })
       }
       .width('100%')
@@ -290,8 +281,10 @@ export struct SettingsPage {
                   Text(p.label)
                     .fontSize(12)
                     .fontColor(this.settings.defaultFilter === p.id ? Color.White : $r('app.color.ink_secondary'))
-                    .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                    .borderRadius(12)
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .constraintSize({ minHeight: 40 })
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(14)
                     .backgroundColor(
                       this.settings.defaultFilter === p.id
                         ? $r('app.color.brand_primary')
@@ -431,12 +424,13 @@ export struct SettingsPage {
               .fontColor($r('app.color.danger'))
           }
           .width('100%')
+          .constraintSize({ minHeight: 52 })
           .padding(14)
           .clickEffect(AppMotion.CLICK_CARD)
-          .onClick(() => {
-            const freed: number = StorageService.clearExportsCache();
-            this.refreshStorage();
-            promptAction.showToast({ message: `已清理 ${formatFileSize(freed)} 缓存` });
+          .onClick(async () => {
+            const freed: number = await StorageService.clearExportsCacheAsync();
+            await this.refreshStorage();
+            UiFeedback.showToast(this.getUIContext(), `已清理 ${formatFileSize(freed)} 缓存`);
           })
 
           Divider().color($r('app.color.border_subtle')).margin({ left: 14, right: 14 })

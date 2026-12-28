@@ -27,15 +27,20 @@ export class DocumentStore {
       name: DocumentStore.DB_NAME,
       securityLevel: relationalStore.SecurityLevel.S3
     };
-    this.store = await relationalStore.getRdbStore(context, config);
-    await this.store.executeSql(
-      `CREATE TABLE IF NOT EXISTS ${DocumentStore.TABLE_DOCS} (` +
-        'id TEXT PRIMARY KEY, folder_id TEXT, updated_at INTEGER, payload TEXT NOT NULL)'
-    );
-    await this.store.executeSql(
-      `CREATE TABLE IF NOT EXISTS ${DocumentStore.TABLE_FOLDERS} (` +
-        'id TEXT PRIMARY KEY, sort_index INTEGER, payload TEXT NOT NULL)'
-    );
+    try {
+      this.store = await relationalStore.getRdbStore(context, config);
+      await this.store.executeSql(
+        `CREATE TABLE IF NOT EXISTS ${DocumentStore.TABLE_DOCS} (` +
+          'id TEXT PRIMARY KEY, folder_id TEXT, updated_at INTEGER, payload TEXT NOT NULL)'
+      );
+      await this.store.executeSql(
+        `CREATE TABLE IF NOT EXISTS ${DocumentStore.TABLE_FOLDERS} (` +
+          'id TEXT PRIMARY KEY, sort_index INTEGER, payload TEXT NOT NULL)'
+      );
+    } catch (err) {
+      Logger.error(TAG, `open rdb failed: ${JSON.stringify(err)}`);
+      throw new Error('初始化本地文档数据库失败');
+    }
   }
 
   public isOpen(): boolean {
@@ -47,9 +52,9 @@ export class DocumentStore {
     if (this.store === null) {
       return list;
     }
-    const rs: relationalStore.ResultSet =
-      await this.store.querySql(`SELECT payload FROM ${DocumentStore.TABLE_DOCS} ORDER BY updated_at DESC`);
+    let rs: relationalStore.ResultSet | null = null;
     try {
+      rs = await this.store.querySql(`SELECT payload FROM ${DocumentStore.TABLE_DOCS} ORDER BY updated_at DESC`);
       const col: number = rs.getColumnIndex('payload');
       while (rs.goToNextRow()) {
         try {
@@ -58,8 +63,16 @@ export class DocumentStore {
           Logger.warn(TAG, `skip corrupted row: ${JSON.stringify(parseErr)}`);
         }
       }
+    } catch (err) {
+      Logger.error(TAG, `loadDocuments failed: ${JSON.stringify(err)}`);
     } finally {
-      rs.close();
+      if (rs !== null) {
+        try {
+          rs.close();
+        } catch (closeErr) {
+          Logger.warn(TAG, `close docs rs failed: ${JSON.stringify(closeErr)}`);
+        }
+      }
     }
     return list;
   }
@@ -69,15 +82,27 @@ export class DocumentStore {
     if (this.store === null) {
       return list;
     }
-    const rs: relationalStore.ResultSet =
-      await this.store.querySql(`SELECT payload FROM ${DocumentStore.TABLE_FOLDERS} ORDER BY sort_index ASC`);
+    let rs: relationalStore.ResultSet | null = null;
     try {
+      rs = await this.store.querySql(`SELECT payload FROM ${DocumentStore.TABLE_FOLDERS} ORDER BY sort_index ASC`);
       const col: number = rs.getColumnIndex('payload');
       while (rs.goToNextRow()) {
-        list.push(JSON.parse(rs.getString(col)) as ScanFolder);
+        try {
+          list.push(JSON.parse(rs.getString(col)) as ScanFolder);
+        } catch (parseErr) {
+          Logger.warn(TAG, `skip corrupted folder row: ${JSON.stringify(parseErr)}`);
+        }
       }
+    } catch (err) {
+      Logger.error(TAG, `loadFolders failed: ${JSON.stringify(err)}`);
     } finally {
-      rs.close();
+      if (rs !== null) {
+        try {
+          rs.close();
+        } catch (closeErr) {
+          Logger.warn(TAG, `close folders rs failed: ${JSON.stringify(closeErr)}`);
+        }
+      }
     }
     return list;
   }
@@ -86,13 +111,17 @@ export class DocumentStore {
     if (this.store === null) {
       return;
     }
-    const values: relationalStore.ValuesBucket = {
-      'id': doc.id,
-      'folder_id': doc.folderId,
-      'updated_at': doc.updatedAt,
-      'payload': JSON.stringify(doc)
-    };
-    await this.store.insert(DocumentStore.TABLE_DOCS, values, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+    try {
+      const values: relationalStore.ValuesBucket = {
+        'id': doc.id,
+        'folder_id': doc.folderId,
+        'updated_at': doc.updatedAt,
+        'payload': JSON.stringify(doc)
+      };
+      await this.store.insert(DocumentStore.TABLE_DOCS, values, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+    } catch (err) {
+      Logger.error(TAG, `upsertDocument failed: ${JSON.stringify(err)}`);
+    }
   }
 
   /** 批量写入（用于旧版 Preferences 数据迁移），在单个事务中完成。 */
@@ -100,15 +129,19 @@ export class DocumentStore {
     if (this.store === null || docs.length === 0) {
       return;
     }
-    this.store.beginTransaction();
     try {
+      this.store.beginTransaction();
       for (let i = 0; i < docs.length; i++) {
         await this.upsertDocument(docs[i]);
       }
       this.store.commit();
     } catch (err) {
-      this.store.rollBack();
-      throw err as Error;
+      Logger.error(TAG, `upsertDocuments tx failed: ${JSON.stringify(err)}`);
+      try {
+        this.store.rollBack();
+      } catch (rbErr) {
+        Logger.warn(TAG, `rollBack docs failed: ${JSON.stringify(rbErr)}`);
+      }
     }
   }
 
@@ -116,17 +149,21 @@ export class DocumentStore {
     if (this.store === null) {
       return;
     }
-    const predicates: relationalStore.RdbPredicates = new relationalStore.RdbPredicates(DocumentStore.TABLE_DOCS);
-    predicates.equalTo('id', docId);
-    await this.store.delete(predicates);
+    try {
+      const predicates: relationalStore.RdbPredicates = new relationalStore.RdbPredicates(DocumentStore.TABLE_DOCS);
+      predicates.equalTo('id', docId);
+      await this.store.delete(predicates);
+    } catch (err) {
+      Logger.error(TAG, `deleteDocument failed: ${JSON.stringify(err)}`);
+    }
   }
 
   public async replaceFolders(folders: ScanFolder[]): Promise<void> {
     if (this.store === null) {
       return;
     }
-    this.store.beginTransaction();
     try {
+      this.store.beginTransaction();
       await this.store.executeSql(`DELETE FROM ${DocumentStore.TABLE_FOLDERS}`);
       for (let i = 0; i < folders.length; i++) {
         const values: relationalStore.ValuesBucket = {
@@ -139,8 +176,12 @@ export class DocumentStore {
       }
       this.store.commit();
     } catch (err) {
-      this.store.rollBack();
-      throw err as Error;
+      Logger.error(TAG, `replaceFolders failed: ${JSON.stringify(err)}`);
+      try {
+        this.store.rollBack();
+      } catch (rbErr) {
+        Logger.warn(TAG, `rollBack folders failed: ${JSON.stringify(rbErr)}`);
+      }
     }
   }
 
@@ -149,6 +190,10 @@ export class DocumentStore {
     if (this.store === null) {
       return;
     }
-    await this.store.executeSql(`DELETE FROM ${DocumentStore.TABLE_DOCS}`);
+    try {
+      await this.store.executeSql(`DELETE FROM ${DocumentStore.TABLE_DOCS}`);
+    } catch (err) {
+      Logger.error(TAG, `clearAll failed: ${JSON.stringify(err)}`);
+    }
   }
 }

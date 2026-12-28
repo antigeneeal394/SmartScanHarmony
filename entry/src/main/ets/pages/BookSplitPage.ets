@@ -1,8 +1,7 @@
-import { fileUri } from '@kit.CoreFileKit';
-import { promptAction } from '@kit.ArkUI';
 import { FolderId, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import {
   BookSplitRouteParam,
   DocumentDetailRouteParam,
@@ -119,8 +118,7 @@ export struct BookSplitPage {
     if (this.spreads.length === 0) {
       return '';
     }
-    const p: string = this.spreads[this.currentIdx].sourcePath;
-    return p.startsWith('file://') ? p : fileUri.getUriFromPath(p);
+    return UiFeedback.toSafeFileUri(this.spreads[this.currentIdx].sourcePath);
   }
 
   private getImageBox(): number[] {
@@ -262,17 +260,17 @@ export struct BookSplitPage {
 
       if (this.routeParam.targetDocId.length > 0) {
         await repo.appendPagesToDocument(this.routeParam.targetDocId, resultPages);
-        promptAction.showToast({ message: `已拆分并添加 ${resultPages.length} 页` });
+        UiFeedback.showToast(this.getUIContext(), `已拆分并添加 ${resultPages.length} 页`);
         this.pageStack.pop();
       } else {
         const created = await repo.createDocument(defaultScanTitle('书籍扫描'), resultPages, FolderId.NOTES);
-        promptAction.showToast({ message: `已拆分为 ${resultPages.length} 页` });
+        UiFeedback.showToast(this.getUIContext(), `已拆分为 ${resultPages.length} 页`);
         const param: DocumentDetailRouteParam = { docId: created.id };
         this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
       }
     } catch (err) {
       Logger.error('BookSplitPage', `saveSplitPages failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '拆分失败，请重试' });
+      UiFeedback.showToast(this.getUIContext(), '拆分失败，请重试');
     } finally {
       this.isBusy = false;
     }
@@ -316,12 +314,12 @@ export struct BookSplitPage {
           Blank()
 
           Button(this.isBusy ? '拆分中...' : '拆为两页')
-            .height(34)
+            .height(40)
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.on_dark_primary'))
             .backgroundColor($r('app.color.brand_primary'))
-            .borderRadius(17)
+            .borderRadius(20)
             .enabled(!this.isBusy)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
@@ -404,7 +402,9 @@ export struct BookSplitPage {
               Text('‹ 上一张')
                 .fontSize(13)
                 .fontColor(this.currentIdx > 0 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
-                .padding(6)
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .constraintSize({ minHeight: 40 })
+                .textAlign(TextAlign.Center)
                 .clickEffect(AppMotion.CLICK_BTN)
                 .onClick(() => {
                   this.switchSpread(this.currentIdx - 1);
@@ -416,7 +416,9 @@ export struct BookSplitPage {
               Text('下一张 ›')
                 .fontSize(13)
                 .fontColor(this.currentIdx < this.spreadCount - 1 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
-                .padding(6)
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .constraintSize({ minHeight: 40 })
+                .textAlign(TextAlign.Center)
                 .clickEffect(AppMotion.CLICK_BTN)
                 .onClick(() => {
                   this.switchSpread(this.currentIdx + 1);
@@ -440,21 +442,22 @@ export struct BookSplitPage {
                 .fontSize(12)
                 .fontColor($r('app.color.on_dark_primary'))
             }
-            .height(36)
+            .height(40)
             .padding({ left: 12, right: 12 })
-            .borderRadius(18)
+            .borderRadius(20)
             .backgroundColor($r('app.color.editor_busy_bg'))
             .clickEffect(AppMotion.CLICK_CHIP)
             .onClick(() => {
               this.redetectCurrent();
             })
 
-            Text(`居中 50%`)
+            Text('居中 50%')
               .fontSize(12)
               .fontColor($r('app.color.on_dark_primary'))
-              .height(36)
+              .height(40)
+              .textAlign(TextAlign.Center)
               .padding({ left: 12, right: 12 })
-              .borderRadius(18)
+              .borderRadius(20)
               .backgroundColor($r('app.color.editor_busy_bg'))
               .clickEffect(AppMotion.CLICK_CHIP)
               .onClick(() => {

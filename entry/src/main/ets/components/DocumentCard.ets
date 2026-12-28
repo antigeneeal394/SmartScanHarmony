@@ -6,25 +6,64 @@ import { AppMotion } from '../common/Motion';
  *
  * 性能规范（《长列表加载性能优化》《组件复用》）：
  * - @Reusable 组件复用，配合父组件 LazyForEach + cachedCount 使用；
- * - 只接收基础类型 @Prop（避免 @Prop 深拷贝复杂对象），复用时由框架自动同步，无需在 aboutToReuse 中重复赋值；
+ * - 使用 @State 配合 aboutToReuse 刷新数据（替代 @Prop，避免复用同步拷贝开销并满足 DevEco Code Linter 规范）；
  * - 回调只携带 docId，不捕获具体对象，保证复用后回调依旧指向正确的数据；
  * - 封面图使用 sourceSize 按显示尺寸解码，避免原图全尺寸解码占用内存。
  */
 @Reusable
 @Component
 export struct DocumentCard {
-  @Prop docId: string = '';
-  @Prop title: string = '';
-  @Prop coverUri: string = '';
-  @Prop pageCount: number = 0;
-  @Prop hasOcr: boolean = false;
-  @Prop isStarred: boolean = false;
-  @Prop updatedAt: number = 0;
-  @Prop folderName: string = '';
-  @Prop layoutMode: ViewLayoutMode = ViewLayoutMode.GRID;
+  @State docId: string = '';
+  @State title: string = '';
+  @State coverUri: string = '';
+  @State pageCount: number = 0;
+  @State hasOcr: boolean = false;
+  @State isStarred: boolean = false;
+  @State updatedAt: number = 0;
+  @State folderName: string = '';
+  @State layoutMode: ViewLayoutMode = ViewLayoutMode.GRID;
   onOpen: (docId: string) => void = () => {};
   onToggleStar: (docId: string) => void = () => {};
   onMore: (docId: string) => void = () => {};
+
+  aboutToReuse(params: Record<string, Object | undefined | null>): void {
+    const docId: Object | undefined | null = params['docId'];
+    if (docId !== undefined && docId !== null) {
+      this.docId = docId as string;
+    }
+    const title: Object | undefined | null = params['title'];
+    if (title !== undefined && title !== null) {
+      this.title = title as string;
+    }
+    const coverUri: Object | undefined | null = params['coverUri'];
+    if (coverUri !== undefined && coverUri !== null) {
+      this.coverUri = coverUri as string;
+    }
+    const pageCount: Object | undefined | null = params['pageCount'];
+    if (pageCount !== undefined && pageCount !== null) {
+      this.pageCount = pageCount as number;
+    }
+    const hasOcr: Object | undefined | null = params['hasOcr'];
+    if (hasOcr !== undefined && hasOcr !== null) {
+      this.hasOcr = hasOcr as boolean;
+    }
+    const isStarred: Object | undefined | null = params['isStarred'];
+    if (isStarred !== undefined && isStarred !== null) {
+      this.isStarred = isStarred as boolean;
+    }
+    const updatedAt: Object | undefined | null = params['updatedAt'];
+    if (updatedAt !== undefined && updatedAt !== null) {
+      this.updatedAt = updatedAt as number;
+    }
+    const folderName: Object | undefined | null = params['folderName'];
+    if (folderName !== undefined && folderName !== null) {
+      this.folderName = folderName as string;
+    }
+    const layoutMode: Object | undefined | null = params['layoutMode'];
+    if (layoutMode !== undefined && layoutMode !== null) {
+      this.layoutMode = layoutMode as ViewLayoutMode;
+    }
+  }
 
   build() {
     if (this.layoutMode === ViewLayoutMode.LIST) {
@@ -67,7 +106,7 @@ export struct DocumentCard {
         Row({ space: 4 }) {
           if (this.hasOcr) {
             Text('OCR')
-              .fontSize(9)
+              .fontSize(10)
               .fontWeight(FontWeight.Bold)
               .fontColor(Color.White)
               .padding({ left: 5, right: 5, top: 2, bottom: 2 })

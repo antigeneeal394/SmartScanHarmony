@@ -1,8 +1,8 @@
 import { common } from '@kit.AbilityKit';
-import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import {
   BookSplitRouteParam,
   CropEnhanceRouteParam,
@@ -35,6 +35,8 @@ import { PrivacyAgreementDialog } from '../components/PrivacyAgreementDialog';
 struct Index {
   @Provide('pageStack') pageStack: NavPathStack = new NavPathStack();
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
   @State currentTab: number = 0;
   @State ready: boolean = false;
   @State showQuickScanSheet: boolean = false;
@@ -61,7 +63,12 @@ struct Index {
   });
 
   aboutToAppear(): void {
-    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      this.privacyPending = true;
+      this.privacyDialog.open();
+      return;
+    }
     DocumentRepository.getInstance().isPrivacyAgreed(context)
       .then((agreed: boolean) => {
         if (agreed) {
@@ -80,7 +87,11 @@ struct Index {
 
   /** 用户同意隐私政策后才初始化数据层（同意前不做任何数据处理）。 */
   private initRepository(): void {
-    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      this.ready = true;
+      return;
+    }
     DocumentRepository.getInstance().init(context)
       .then(() => {
         this.ready = true;
@@ -92,38 +103,39 @@ struct Index {
   }
 
   private onPrivacyAgreed(): void {
-    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
     this.privacyPending = false;
-    DocumentRepository.getInstance().setPrivacyAgreed(context, true)
-      .catch((err: Error) => {
-        Logger.warn('Index', `persist privacy agreement failed: ${err.message}`);
-      });
+    if (context !== null) {
+      DocumentRepository.getInstance().setPrivacyAgreed(context, true)
+        .catch((err: Error) => {
+          Logger.warn('Index', `persist privacy agreement failed: ${err.message}`);
+        });
+    }
     this.initRepository();
   }
 
   /** 不同意：说明影响，由用户主动选择退出或重新查看，不强制退出、不反复弹窗。 */
   private onPrivacyDisagreed(): void {
-    AlertDialog.show({
-      title: '温馨提示',
-      message: '智扫扫描需要您同意《隐私政策》后才能提供扫描服务。所有图片与识别文字仅在本机处理，不会上传至任何服务器。',
-      autoCancel: false,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '退出应用',
-        action: () => {
-          const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      '温馨提示',
+      '智扫扫描需要您同意《隐私政策》后才能提供扫描服务。所有图片与识别文字仅在本机处理，不会上传至任何服务器。',
+      '退出应用',
+      '再次查看',
+      false,
+      () => {
+        this.privacyDialog.open();
+      },
+      () => {
+        const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+        if (context !== null) {
           context.terminateSelf().catch((err: Error) => {
             Logger.warn('Index', `terminateSelf failed: ${err.message}`);
           });
         }
       },
-      secondaryButton: {
-        value: '再次查看',
-        action: () => {
-          this.privacyDialog.open();
-        }
-      }
-    });
+      false
+    );
   }
 
   private openAiScanner(mode: ScanLaunchMode): void {
@@ -155,7 +167,7 @@ struct Index {
       this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
     } catch (err) {
       Logger.warn('Index', `importFromGallery failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未选择图片或导入失败' });
+      UiFeedback.showToast(this.getUIContext(), '未选择图片或导入失败');
     } finally {
       this.isPickingGallery = false;
     }
@@ -407,6 +419,10 @@ struct Index {
         backgroundColor: $r('app.color.surface_page')
       })
     }
+    .width('100%')
+    .height('100%')
+    .padding({ left: this.leftInsetVp, right: this.rightInsetVp })
+    .backgroundColor($r('app.color.surface_page'))
     .hideTitleBar(true)
     .mode(NavigationMode.Stack)
     .navDestination(this.pageMap)

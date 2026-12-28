@@ -1,5 +1,3 @@
-import { fileUri } from '@kit.CoreFileKit';
-import { promptAction } from '@kit.ArkUI';
 import { AppConstants, FolderId, RouteName, StorageKey } from '../common/Constants';
 import {
   CropEnhanceRouteParam,
@@ -17,6 +15,7 @@ import { DocumentCard, DocumentCardDataSource } from '../components/DocumentCard
 import { EmptyStateView } from '../components/EmptyStateView';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 
 @Component
 export struct DocumentsHomePage {
@@ -26,8 +25,10 @@ export struct DocumentsHomePage {
   @StorageProp(StorageKey.WINDOW_WIDTH_VP) windowWidthVp: number = 390;
   @StorageProp(StorageKey.DOCS_VERSION) @Watch('refreshList') docsVersion: number = 0;
 
-  /** 仅用于空态判断；列表数据走 LazyForEach 数据源，避免 @State 数组深度代理与全量 diff。 */
+  /** 仅用于空态与标题统计；列表数据走 LazyForEach 数据源，避免 @State 数组深度代理与 build 中查询仓库。 */
   @State docCount: number = 0;
+  @State totalDocCount: number = 0;
+  @State totalPageCount: number = 0;
   private dataSource: DocumentCardDataSource = new DocumentCardDataSource();
   private searchTimer: number = -1;
   private isPicking: boolean = false;
@@ -62,6 +63,8 @@ export struct DocumentsHomePage {
   private refreshList(): void {
     const repo: DocumentRepository = DocumentRepository.getInstance();
     this.folders = repo.getFolders();
+    this.totalDocCount = repo.getDocumentCount();
+    this.totalPageCount = repo.getTotalPageCount();
     const docs: ScanDocument[] = repo.queryDocuments(this.selectedFolderId, this.keyword, this.sortMode);
     const items: DocumentCardItem[] = [];
     for (let i = 0; i < docs.length; i++) {
@@ -79,7 +82,7 @@ export struct DocumentsHomePage {
       const p = doc.pages[0];
       const target: string = p.processedPath.length > 0 ? p.processedPath : p.originalPath;
       if (target.length > 0) {
-        cover = target.startsWith('file://') ? target : fileUri.getUriFromPath(target);
+        cover = UiFeedback.toSafeFileUri(target);
       }
     }
     for (let i = 0; i < doc.pages.length; i++) {
@@ -129,25 +132,18 @@ export struct DocumentsHomePage {
   }
 
   private confirmDelete(doc: ScanDocument): void {
-    AlertDialog.show({
-      title: '删除文档',
-      message: `确定删除「${doc.title}」吗？删除后将无法恢复。`,
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '取消',
-        action: () => {
-        }
-      },
-      secondaryButton: {
-        value: '删除',
-        fontColor: $r('app.color.danger'),
-        action: async () => {
-          await DocumentRepository.getInstance().deleteDocument(doc.id);
-          promptAction.showToast({ message: '文档已删除' });
-        }
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      '删除文档',
+      `确定删除「${doc.title}」吗？删除后将无法恢复。`,
+      '取消',
+      '删除',
+      true,
+      async () => {
+        await DocumentRepository.getInstance().deleteDocument(doc.id);
+        UiFeedback.showToast(this.getUIContext(), '文档已删除');
       }
-    });
+    );
   }
 
   private getGridColumns(): string {
@@ -163,16 +159,16 @@ export struct DocumentsHomePage {
   private cycleSort(): void {
     if (this.sortMode === SortMode.UPDATED_DESC) {
       this.sortMode = SortMode.CREATED_DESC;
-      promptAction.showToast({ message: '按创建时间排序' });
+      UiFeedback.showToast(this.getUIContext(), '按创建时间排序');
     } else if (this.sortMode === SortMode.CREATED_DESC) {
       this.sortMode = SortMode.TITLE_ASC;
-      promptAction.showToast({ message: '按名称排序' });
+      UiFeedback.showToast(this.getUIContext(), '按名称排序');
     } else if (this.sortMode === SortMode.TITLE_ASC) {
       this.sortMode = SortMode.PAGE_COUNT_DESC;
-      promptAction.showToast({ message: '按页数排序' });
+      UiFeedback.showToast(this.getUIContext(), '按页数排序');
     } else {
       this.sortMode = SortMode.UPDATED_DESC;
-      promptAction.showToast({ message: '按最近修改排序' });
+      UiFeedback.showToast(this.getUIContext(), '按最近修改排序');
     }
     this.refreshList();
   }
@@ -208,7 +204,7 @@ export struct DocumentsHomePage {
       this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
     } catch (err) {
       Logger.warn('DocumentsHomePage', `importQuick cancelled/failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未选择图片' });
+      UiFeedback.showToast(this.getUIContext(), '未选择图片');
     } finally {
       this.isPicking = false;
     }
@@ -220,8 +216,10 @@ export struct DocumentsHomePage {
       .fontSize(13)
       .fontWeight(this.selectedFolderId === id ? FontWeight.Bold : FontWeight.Regular)
       .fontColor(this.selectedFolderId === id ? Color.White : $r('app.color.ink_secondary'))
-      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-      .borderRadius(16)
+      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+      .constraintSize({ minHeight: 40 })
+      .textAlign(TextAlign.Center)
+      .borderRadius(20)
       .backgroundColor(
         this.selectedFolderId === id
           ? $r('app.color.brand_primary')
@@ -289,8 +287,10 @@ export struct DocumentsHomePage {
                     ? Color.White
                     : $r('app.color.ink_primary')
                 )
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                .borderRadius(14)
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .constraintSize({ minHeight: 40 })
+                .textAlign(TextAlign.Center)
+                .borderRadius(20)
                 .backgroundColor(
                   this.activeDoc !== null && this.activeDoc.folderId === f.id
                     ? $r('app.color.brand_primary')
@@ -301,7 +301,7 @@ export struct DocumentsHomePage {
                   this.showMoreSheet = false;
                   if (this.activeDoc !== null) {
                     await DocumentRepository.getInstance().moveDocumentToFolder(this.activeDoc.id, f.id);
-                    promptAction.showToast({ message: `已移动到「${f.name}」` });
+                    UiFeedback.showToast(this.getUIContext(), `已移动到「${f.name}」`);
                   }
                 })
             }, (f: ScanFolder) => f.id)
@@ -340,8 +340,8 @@ export struct DocumentsHomePage {
         .layoutWeight(1)
     }
     .width('100%')
-    .height(48)
-    .padding({ left: 14, right: 14 })
+    .constraintSize({ minHeight: 48 })
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
     .borderRadius(12)
     .backgroundColor($r('app.color.surface_card'))
     .clickEffect(AppMotion.CLICK_CARD)
@@ -382,6 +382,7 @@ export struct DocumentsHomePage {
             .layoutWeight(1)
         }
         .width('100%')
+        .constraintSize({ minHeight: 40 })
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .borderRadius(10)
         .backgroundColor($r('app.color.brand_primary_soft'))
@@ -413,7 +414,7 @@ export struct DocumentsHomePage {
           .onClick(async () => {
             if (this.activeDoc !== null && this.renameInput.trim().length > 0) {
               await DocumentRepository.getInstance().renameDocument(this.activeDoc.id, this.renameInput);
-              promptAction.showToast({ message: '已更新标题' });
+              UiFeedback.showToast(this.getUIContext(), '已更新标题');
             }
             this.showRenameSheet = false;
           })
@@ -464,7 +465,7 @@ export struct DocumentsHomePage {
             if (this.newFolderInput.trim().length > 0) {
               await DocumentRepository.getInstance().addFolder(this.newFolderInput);
               this.newFolderInput = '';
-              promptAction.showToast({ message: '文件夹已创建' });
+              UiFeedback.showToast(this.getUIContext(), '文件夹已创建');
             }
             this.showNewFolderSheet = false;
           })
@@ -484,7 +485,7 @@ export struct DocumentsHomePage {
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.ink_primary'))
-          Text(`共 ${DocumentRepository.getInstance().getDocumentCount()} 份文档 · ${DocumentRepository.getInstance().getTotalPageCount()} 页`)
+          Text(`共 ${this.totalDocCount} 份文档 · ${this.totalPageCount} 页`)
             .fontSize(12)
             .fontColor($r('app.color.ink_tertiary'))
         }
@@ -579,7 +580,7 @@ export struct DocumentsHomePage {
       Scroll() {
         Row({ space: 8 }) {
           this.folderChip(FolderId.ALL, '全部')
-          this.folderChip('starred', '★ 收藏')
+          this.folderChip('starred', '收藏')
           ForEach(this.folders, (f: ScanFolder) => {
             this.folderChip(f.id, f.name)
           }, (f: ScanFolder) => f.id)
@@ -587,8 +588,10 @@ export struct DocumentsHomePage {
           Text('+ 新建')
             .fontSize(13)
             .fontColor($r('app.color.brand_primary'))
-            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .borderRadius(16)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .constraintSize({ minHeight: 40 })
+            .textAlign(TextAlign.Center)
+            .borderRadius(20)
             .backgroundColor($r('app.color.brand_primary_soft'))
             .clickEffect(AppMotion.CLICK_CHIP)
             .onClick(() => {
@@ -611,7 +614,7 @@ export struct DocumentsHomePage {
       if (this.docCount === 0) {
         Scroll() {
           EmptyStateView({
-            icon: this.keyword.length > 0 ? '🔍' : '📄',
+            iconSymbol: this.keyword.length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_plaintext'),
             title: this.keyword.length > 0 ? '未找到匹配文档' : '还没有扫描记录',
             subtitle: this.keyword.length > 0
               ? '换个关键词试试，或清除筛选查看全部文档'

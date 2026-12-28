@@ -106,43 +106,61 @@ export class DocumentRepository {
     if (this.prefs === null) {
       return;
     }
-    const legacyDocs: string = (await this.prefs.get(AppConstants.PREF_KEY_DOCUMENTS, '')) as string;
-    const legacyFolders: string = (await this.prefs.get(AppConstants.PREF_KEY_FOLDERS, '')) as string;
-    if (legacyDocs.length === 0 && legacyFolders.length === 0) {
-      return;
-    }
-    if (legacyDocs.length > 2) {
-      const docs: ScanDocument[] = JSON.parse(legacyDocs) as ScanDocument[];
-      await this.store.upsertDocuments(docs);
-    }
-    if (legacyFolders.length > 2) {
-      const folders: ScanFolder[] = JSON.parse(legacyFolders) as ScanFolder[];
-      if (folders.length > 0) {
-        await this.store.replaceFolders(folders);
+    try {
+      const legacyDocs: string = (await this.prefs.get(AppConstants.PREF_KEY_DOCUMENTS, '')) as string;
+      const legacyFolders: string = (await this.prefs.get(AppConstants.PREF_KEY_FOLDERS, '')) as string;
+      if (legacyDocs.length === 0 && legacyFolders.length === 0) {
+        return;
       }
+      if (legacyDocs.length > 2) {
+        const docs: ScanDocument[] = JSON.parse(legacyDocs) as ScanDocument[];
+        await this.store.upsertDocuments(docs);
+      }
+      if (legacyFolders.length > 2) {
+        const folders: ScanFolder[] = JSON.parse(legacyFolders) as ScanFolder[];
+        if (folders.length > 0) {
+          await this.store.replaceFolders(folders);
+        }
+      }
+      await this.prefs.delete(AppConstants.PREF_KEY_DOCUMENTS);
+      await this.prefs.delete(AppConstants.PREF_KEY_FOLDERS);
+      await this.prefs.flush();
+      Logger.info('DocumentRepository', 'legacy preferences data migrated to RDB');
+    } catch (err) {
+      Logger.warn('DocumentRepository', `migrate legacy prefs failed: ${JSON.stringify(err)}`);
     }
-    await this.prefs.delete(AppConstants.PREF_KEY_DOCUMENTS);
-    await this.prefs.delete(AppConstants.PREF_KEY_FOLDERS);
-    await this.prefs.flush();
-    Logger.info('DocumentRepository', 'legacy preferences data migrated to RDB');
   }
 
   /** 隐私政策是否已同意（版本号匹配才算同意，政策更新后需重新弹窗）。 */
   public async isPrivacyAgreed(context: common.UIAbilityContext): Promise<boolean> {
-    const prefs: preferences.Preferences = await this.ensurePrefs(context);
-    const agreed: number = (await prefs.get(AppConstants.PREF_KEY_PRIVACY_VERSION, 0)) as number;
-    return agreed >= AppConstants.PRIVACY_POLICY_VERSION;
+    try {
+      const prefs: preferences.Preferences = await this.ensurePrefs(context);
+      const agreed: number = (await prefs.get(AppConstants.PREF_KEY_PRIVACY_VERSION, 0)) as number;
+      return agreed >= AppConstants.PRIVACY_POLICY_VERSION;
+    } catch (err) {
+      Logger.warn('DocumentRepository', `isPrivacyAgreed failed: ${JSON.stringify(err)}`);
+      return false;
+    }
   }
 
   public async setPrivacyAgreed(context: common.UIAbilityContext, agreed: boolean): Promise<void> {
-    const prefs: preferences.Preferences = await this.ensurePrefs(context);
-    await prefs.put(AppConstants.PREF_KEY_PRIVACY_VERSION, agreed ? AppConstants.PRIVACY_POLICY_VERSION : 0);
-    await prefs.flush();
+    try {
+      const prefs: preferences.Preferences = await this.ensurePrefs(context);
+      await prefs.put(AppConstants.PREF_KEY_PRIVACY_VERSION, agreed ? AppConstants.PRIVACY_POLICY_VERSION : 0);
+      await prefs.flush();
+    } catch (err) {
+      Logger.warn('DocumentRepository', `setPrivacyAgreed failed: ${JSON.stringify(err)}`);
+    }
   }
 
   private async ensurePrefs(context: common.UIAbilityContext): Promise<preferences.Preferences> {
     if (this.prefs === null) {
-      this.prefs = await preferences.getPreferences(context, AppConstants.PREFS_NAME);
+      try {
+        this.prefs = await preferences.getPreferences(context, AppConstants.PREFS_NAME);
+      } catch (err) {
+        Logger.error('DocumentRepository', `getPreferences failed: ${JSON.stringify(err)}`);
+        throw new Error('无法读取本地配置');
+      }
     }
     return this.prefs;
   }
@@ -202,8 +220,12 @@ export class DocumentRepository {
       prev.includePageNumbers !== next.includePageNumbers;
     this.settings = next;
     if (this.prefs !== null) {
-      await this.prefs.put(AppConstants.PREF_KEY_SETTINGS, JSON.stringify(this.settings));
-      await this.prefs.flush();
+      try {
+        await this.prefs.put(AppConstants.PREF_KEY_SETTINGS, JSON.stringify(this.settings));
+        await this.prefs.flush();
+      } catch (err) {
+        Logger.warn('DocumentRepository', `persist settings failed: ${JSON.stringify(err)}`);
+      }
     }
     if (pdfAffected) {
       await this.invalidateCachedPdfs();
@@ -478,8 +500,12 @@ export class DocumentRepository {
 
   private async persistSignatures(): Promise<void> {
     if (this.prefs !== null) {
-      await this.prefs.put(AppConstants.PREF_KEY_SIGNATURES, JSON.stringify(this.signatures));
-      await this.prefs.flush();
+      try {
+        await this.prefs.put(AppConstants.PREF_KEY_SIGNATURES, JSON.stringify(this.signatures));
+        await this.prefs.flush();
+      } catch (err) {
+        Logger.warn('DocumentRepository', `persistSignatures failed: ${JSON.stringify(err)}`);
+      }
     }
     this.bumpSettingsVersion();
   }
@@ -646,11 +672,15 @@ export class DocumentRepository {
     this.documents = [];
     this.signatures = [];
     if (this.prefs !== null) {
-      await this.prefs.delete(AppConstants.PREF_KEY_SIGNATURES);
-      await this.prefs.flush();
+      try {
+        await this.prefs.delete(AppConstants.PREF_KEY_SIGNATURES);
+        await this.prefs.flush();
+      } catch (err) {
+        Logger.warn('DocumentRepository', `clearAllDocuments prefs cleanup failed: ${JSON.stringify(err)}`);
+      }
     }
     await this.store.clearAll();
-    StorageService.clearExportsCache();
+    await StorageService.clearExportsCacheAsync();
     this.bumpDocsVersion();
     this.bumpSettingsVersion();
   }

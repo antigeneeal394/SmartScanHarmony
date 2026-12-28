@@ -1,9 +1,8 @@
-import { fileUri } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
-import { promptAction } from '@kit.ArkUI';
 import { FolderId, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import {
   CropEnhanceRouteParam,
   DocumentDetailRouteParam,
@@ -155,7 +154,7 @@ export struct CropEnhancePage {
     }
 
     if (items.length === 0) {
-      promptAction.showToast({ message: '没有可编辑的图片' });
+      UiFeedback.showToast(this.getUIContext(), '没有可编辑的图片');
       this.pageStack.pop();
       return;
     }
@@ -264,10 +263,10 @@ export struct CropEnhancePage {
       const detected = await ImageIOService.detectDocumentCorners(this.drafts[this.currentIndex].originalPath);
       this.activeCorners = cloneCorners(detected);
       this.commitActiveToDraft();
-      promptAction.showToast({ message: '已自动吸附文档边缘' });
+      UiFeedback.showToast(this.getUIContext(), '已自动吸附文档边缘');
     } catch (err) {
       Logger.warn('CropEnhancePage', `autoDetectCurrent failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未能识别边缘，请手动拖拽四角' });
+      UiFeedback.showToast(this.getUIContext(), '未能识别边缘，请手动拖拽四角');
     } finally {
       this.isBusy = false;
     }
@@ -315,7 +314,7 @@ export struct CropEnhancePage {
     } catch (err) {
       Logger.error('CropEnhancePage', `renderFilterPreview failed: ${JSON.stringify(err)}`);
       if (!this.disposed && mySeq === this.previewSeq) {
-        promptAction.showToast({ message: '滤镜预览失败' });
+        UiFeedback.showToast(this.getUIContext(), '滤镜预览失败');
       }
     } finally {
       if (!this.disposed && mySeq === this.previewSeq) {
@@ -347,7 +346,7 @@ export struct CropEnhancePage {
       this.drafts[i].brightness = this.activeBrightness;
       this.drafts[i].contrast = this.activeContrast;
     }
-    promptAction.showToast({ message: `已将滤镜与微调应用至全部 ${this.drafts.length} 页` });
+    UiFeedback.showToast(this.getUIContext(), `已将滤镜与微调应用至全部 ${this.drafts.length} 页`);
   }
 
   private async saveAndFinish(): Promise<void> {
@@ -401,11 +400,11 @@ export struct CropEnhancePage {
           }
         }
         await repo.updatePage(this.routeParam.targetDocId, processedPages[0]);
-        promptAction.showToast({ message: '页面已更新' });
+        UiFeedback.showToast(this.getUIContext(), '页面已更新');
         this.pageStack.pop();
       } else if (this.routeParam.targetDocId.length > 0) {
         await repo.appendPagesToDocument(this.routeParam.targetDocId, processedPages);
-        promptAction.showToast({ message: `已添加 ${processedPages.length} 页` });
+        UiFeedback.showToast(this.getUIContext(), `已添加 ${processedPages.length} 页`);
         this.pageStack.pop();
       } else {
         const title: string = this.routeParam.suggestedTitle.length > 0
@@ -417,7 +416,7 @@ export struct CropEnhancePage {
       }
     } catch (err) {
       Logger.error('CropEnhancePage', `saveAndFinish failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '图像处理失败，请重试' });
+      UiFeedback.showToast(this.getUIContext(), '图像处理失败，请重试');
     } finally {
       this.isBusy = false;
     }
@@ -436,25 +435,18 @@ export struct CropEnhancePage {
       this.pageStack.pop();
       return true;
     }
-    AlertDialog.show({
-      title: '放弃编辑？',
-      message: '当前裁剪与滤镜调整尚未保存，返回后将丢失。',
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '继续编辑',
-        action: () => {
-        }
-      },
-      secondaryButton: {
-        value: '放弃',
-        fontColor: $r('app.color.danger'),
-        action: () => {
-          this.dirty = false;
-          this.pageStack.pop();
-        }
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      '放弃编辑？',
+      '当前裁剪与滤镜调整尚未保存，返回后将丢失。',
+      '继续编辑',
+      '放弃',
+      true,
+      () => {
+        this.dirty = false;
+        this.pageStack.pop();
       }
-    });
+    );
     return true;
   }
 
@@ -462,8 +454,7 @@ export struct CropEnhancePage {
     if (this.drafts.length === 0) {
       return '';
     }
-    const p: string = this.drafts[this.currentIndex].originalPath;
-    return p.startsWith('file://') ? p : fileUri.getUriFromPath(p);
+    return UiFeedback.toSafeFileUri(this.drafts[this.currentIndex].originalPath);
   }
 
   build() {
@@ -499,24 +490,24 @@ export struct CropEnhancePage {
 
           if (this.stepMode === 0) {
             Button('下一步')
-              .height(34)
+              .height(40)
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.on_dark_primary'))
               .backgroundColor($r('app.color.brand_primary'))
-              .borderRadius(17)
+              .borderRadius(20)
               .clickEffect(AppMotion.CLICK_BTN)
               .onClick(() => {
                 this.enterFilterStep();
               })
           } else {
             Button('保存')
-              .height(34)
+              .height(40)
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.on_dark_primary'))
               .backgroundColor($r('app.color.brand_primary'))
-              .borderRadius(17)
+              .borderRadius(20)
               .clickEffect(AppMotion.CLICK_BTN)
               .onClick(() => {
                 this.saveAndFinish();
@@ -578,7 +569,9 @@ export struct CropEnhancePage {
               Text('‹ 上一页')
                 .fontSize(13)
                 .fontColor(this.currentIndex > 0 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
-                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .constraintSize({ minHeight: 40 })
+                .textAlign(TextAlign.Center)
                 .clickEffect(AppMotion.CLICK_BTN)
                 .onClick(() => {
                   this.switchPage(this.currentIndex - 1);
@@ -590,13 +583,15 @@ export struct CropEnhancePage {
               Text('下一页 ›')
                 .fontSize(13)
                 .fontColor(this.currentIndex < this.draftCount - 1 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
-                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .constraintSize({ minHeight: 40 })
+                .textAlign(TextAlign.Center)
                 .clickEffect(AppMotion.CLICK_BTN)
                 .onClick(() => {
                   this.switchPage(this.currentIndex + 1);
                 })
             }
-            .padding({ top: 6 })
+            .padding({ top: 4 })
           }
 
           if (this.stepMode === 0) {
@@ -647,7 +642,9 @@ export struct CropEnhancePage {
                   Text('归零')
                     .fontSize(12)
                     .fontColor($r('app.color.editor_accent'))
-                    .padding({ left: 6, right: 4, top: 4, bottom: 4 })
+                    .padding({ left: 10, right: 8, top: 8, bottom: 8 })
+                    .constraintSize({ minHeight: 40 })
+                    .textAlign(TextAlign.Center)
                     .clickEffect(AppMotion.CLICK_BTN)
                     .onClick(() => {
                       this.activeBrightness = 0;

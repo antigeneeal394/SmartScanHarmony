@@ -1,6 +1,8 @@
 export class StorageKey {
   public static readonly TOP_INSET_VP: string = 'topInsetVp';
   public static readonly BOTTOM_INSET_VP: string = 'bottomInsetVp';
+  public static readonly LEFT_INSET_VP: string = 'leftInsetVp';
+  public static readonly RIGHT_INSET_VP: string = 'rightInsetVp';
   public static readonly WINDOW_WIDTH_VP: string = 'windowWidthVp';
   public static readonly DOCS_VERSION: string = 'docsVersion';
   public static readonly SETTINGS_VERSION: string = 'settingsVersion';

@@ -13,6 +13,8 @@ export interface OcrRecognizeOutput {
   errorMessage: string;
 }
 
+const OCR_SYSCAP: string = 'SystemCapability.AI.OCR.TextRecognition';
+
 /**
  * Offline on-device OCR service backed by HarmonyOS 5.0+ @kit.CoreVisionKit textRecognition.
  * Supports Simplified/Traditional Chinese, English, Japanese, and Korean.
@@ -20,7 +22,19 @@ export interface OcrRecognizeOutput {
 export class OcrService {
   private static initialized: boolean = false;
 
+  public static isSupported(): boolean {
+    try {
+      return canIUse(OCR_SYSCAP);
+    } catch (err) {
+      Logger.warn('OcrService', `canIUse OCR failed: ${JSON.stringify(err)}`);
+      return false;
+    }
+  }
+
   public static async ensureInit(): Promise<boolean> {
+    if (!OcrService.isSupported()) {
+      return false;
+    }
     if (OcrService.initialized) {
       return true;
     }
@@ -92,12 +106,15 @@ export class OcrService {
   }
 
   public static releaseEngine(): void {
-    if (!OcrService.initialized) {
+    if (!OcrService.initialized || !OcrService.isSupported()) {
+      OcrService.initialized = false;
       return;
     }
+    OcrService.initialized = false;
     try {
-      textRecognition.release();
-      OcrService.initialized = false;
+      textRecognition.release().catch((err: Error) => {
+        Logger.warn('OcrService', `releaseEngine async failed: ${err.message}`);
+      });
     } catch (err) {
       Logger.warn('OcrService', `releaseEngine failed: ${JSON.stringify(err)}`);
     }

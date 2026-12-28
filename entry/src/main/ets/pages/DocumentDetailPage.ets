@@ -1,9 +1,8 @@
 import { common } from '@kit.AbilityKit';
-import { fileUri } from '@kit.CoreFileKit';
-import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
+import { UiFeedback } from '../common/UiFeedback';
 import {
   BookSplitRouteParam,
   CropEnhanceRouteParam,
@@ -34,9 +33,48 @@ const SHARE_FMT_PDF: number = 0;
 const SHARE_FMT_IMAGE: number = 1;
 const SHARE_FMT_LONG: number = 2;
 
+interface DetailSwiperItem {
+  key: string;
+  uri: string;
+}
+
+class DetailSwiperDataSource implements IDataSource {
+  private items: DetailSwiperItem[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  public totalCount(): number {
+    return this.items.length;
+  }
+
+  public getData(index: number): DetailSwiperItem {
+    return this.items[index];
+  }
+
+  public registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  public unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx: number = this.listeners.indexOf(listener);
+    if (idx >= 0) {
+      this.listeners.splice(idx, 1);
+    }
+  }
+
+  public setItems(next: DetailSwiperItem[]): void {
+    this.items = next;
+    for (let i = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded();
+    }
+  }
+}
+
 /**
- * Multi-page document viewer with reorder, add page, re-crop/filter, annotate (sign/erase/mosaic),
- * OCR, PDF export (with compression), long-image stitch export, and knock/system share.
+ * Multi-page document viewer with LazyForEach Swiper, reorder, add page, re-crop/filter,
+ * annotate (sign/erase/mosaic), OCR, PDF export (with compression), long-image stitch export,
+ * and knock/system share.
  */
 @Component
 export struct DocumentDetailPage {
@@ -59,7 +97,9 @@ export struct DocumentDetailPage {
   @State exportPreparing: boolean = false;
   @State activeExportSizeBytes: number = 0;
   @State knockSupported: boolean = false;
+  @State pageVisible: boolean = true;
 
+  private swiperDataSource: DetailSwiperDataSource = new DetailSwiperDataSource();
   private swiperController: SwiperController = new SwiperController();
   private knockOwnerId: string = '';
   private pdfTasks: Map<PdfCompressionLevel, Promise<string>> = new Map<PdfCompressionLevel, Promise<string>>();
@@ -75,6 +115,7 @@ export struct DocumentDetailPage {
   }
 
   aboutToDisappear(): void {
+    this.pageVisible = false;
     this.unregisterKnock();
   }
 
@@ -84,15 +125,26 @@ export struct DocumentDetailPage {
     // 文档变更后清理非高清压缩缓存与长图缓存，确保分享始终是最新内容
     this.pdfPathsByTier.clear();
     this.longImagePath = '';
-    if (found !== null && found.pdfPath.length > 0 && KnockShareService.fileExists(found.pdfPath)) {
-      this.pdfPathsByTier.set(PdfCompressionLevel.HIGH, found.pdfPath);
+    const swiperItems: DetailSwiperItem[] = [];
+    if (found !== null) {
+      for (let i = 0; i < found.pages.length; i++) {
+        const pg: ScanPage = found.pages[i];
+        swiperItems.push({
+          key: `${pg.id}_${pg.processedPath}`,
+          uri: this.getImageUri(pg)
+        });
+      }
+      if (found.pdfPath.length > 0 && KnockShareService.fileExists(found.pdfPath)) {
+        this.pdfPathsByTier.set(PdfCompressionLevel.HIGH, found.pdfPath);
+      }
+      if (this.currentPageIndex >= found.pages.length) {
+        this.currentPageIndex = Math.max(0, found.pages.length - 1);
+      }
+      if (found.pages.length < 2 && this.shareFormat === SHARE_FMT_LONG) {
+        this.shareFormat = SHARE_FMT_PDF;
+      }
     }
-    if (found !== null && this.currentPageIndex >= found.pages.length) {
-      this.currentPageIndex = Math.max(0, found.pages.length - 1);
-    }
-    if (found !== null && found.pages.length < 2 && this.shareFormat === SHARE_FMT_LONG) {
-      this.shareFormat = SHARE_FMT_PDF;
-    }
+    this.swiperDataSource.setItems(swiperItems);
   }
 
   // ---------------- 碰一碰与统一分享 ----------------
@@ -102,7 +154,10 @@ export struct DocumentDetailPage {
     if (!this.knockSupported) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      return;
+    }
     KnockShareService.getInstance().register(context, this.knockOwnerId, this.provideKnockPayload, this.onKnockResult);
   }
 
@@ -128,9 +183,10 @@ export struct DocumentDetailPage {
   };
 
   private onKnockResult = (success: boolean): void => {
-    promptAction.showToast({
-      message: success ? $r('app.string.knock_sent_toast') : $r('app.string.knock_failed_toast')
-    });
+    UiFeedback.showToast(
+      this.getUIContext(),
+      success ? $r('app.string.knock_sent_toast') : $r('app.string.knock_failed_toast')
+    );
   };
 
   private getPagePath(page: ScanPage): string {
@@ -251,7 +307,11 @@ export struct DocumentDetailPage {
     if (this.doc === null || page === null) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      UiFeedback.showToast(this.getUIContext(), '无法获取页面上下文');
+      return;
+    }
     try {
       if (this.shareFormat === SHARE_FMT_PDF) {
         const pdfPath: string = await this.ensurePdf(this.pdfCompression);
@@ -267,7 +327,7 @@ export struct DocumentDetailPage {
       }
     } catch (err) {
       Logger.warn('DocumentDetailPage', `share failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: $r('app.string.share_panel_failed') });
+      UiFeedback.showToast(this.getUIContext(), $r('app.string.share_panel_failed'));
     }
   }
 
@@ -276,7 +336,11 @@ export struct DocumentDetailPage {
     if (this.doc === null || page === null) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      UiFeedback.showToast(this.getUIContext(), '无法获取页面上下文');
+      return;
+    }
     const safeTitle: string = this.doc.title.replace(/[\\/:*?"<>|]/g, '_');
     try {
       let ok: boolean = false;
@@ -295,22 +359,18 @@ export struct DocumentDetailPage {
           ['JPEG图片(.jpg)|.jpg']);
       }
       if (ok) {
-        promptAction.showToast({ message: `已保存 ${savedName}` });
+        UiFeedback.showToast(this.getUIContext(), `已保存 ${savedName}`);
       }
     } catch (err) {
       Logger.warn('DocumentDetailPage', `save failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '保存失败，请重试' });
+      UiFeedback.showToast(this.getUIContext(), '保存失败，请重试');
     }
   }
 
   // ---------------- 页面操作 ----------------
 
   private getImageUri(page: ScanPage): string {
-    const target: string = this.getPagePath(page);
-    if (target.length === 0) {
-      return '';
-    }
-    return target.startsWith('file://') ? target : fileUri.getUriFromPath(target);
+    return UiFeedback.toSafeFileUri(this.getPagePath(page));
   }
 
   private getCurrentPage(): ScanPage | null {
@@ -386,7 +446,7 @@ export struct DocumentDetailPage {
       this.pageStack.pushPathByName(RouteName.PDF_PREVIEW, param);
     } catch (err) {
       Logger.error('DocumentDetailPage', `exportPdf failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: 'PDF 生成失败，请检查页面图片' });
+      UiFeedback.showToast(this.getUIContext(), 'PDF 生成失败，请检查页面图片');
     } finally {
       this.isExporting = false;
     }
@@ -403,7 +463,7 @@ export struct DocumentDetailPage {
     await DocumentRepository.getInstance().movePage(this.doc.id, this.currentPageIndex, target);
     this.currentPageIndex = target;
     this.swiperController.changeIndex(target, true);
-    promptAction.showToast({ message: `已移动至第 ${target + 1} 页` });
+    UiFeedback.showToast(this.getUIContext(), `已移动至第 ${target + 1} 页`);
   }
 
   /** 破坏性操作二次确认（HarmonyOS 设计规范：删除确认防误触）。 */
@@ -413,25 +473,19 @@ export struct DocumentDetailPage {
       return;
     }
     const isLastPage: boolean = this.doc.pages.length <= 1;
-    AlertDialog.show({
-      title: isLastPage ? '删除最后一页？' : '删除当前页面？',
-      message: isLastPage
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      isLastPage ? '删除最后一页？' : '删除当前页面？',
+      isLastPage
         ? '删除最后一页后，整份文档也将被一并移除，无法撤销。'
         : `将永久删除第 ${this.currentPageIndex + 1} 页，无法撤销。`,
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '取消',
-        action: () => {}
-      },
-      secondaryButton: {
-        value: '删除',
-        fontColor: $r('app.color.danger'),
-        action: () => {
-          this.deleteCurrentPage();
-        }
+      '取消',
+      '删除',
+      true,
+      () => {
+        this.deleteCurrentPage();
       }
-    });
+    );
   }
 
   private async deleteCurrentPage(): Promise<void> {
@@ -441,7 +495,7 @@ export struct DocumentDetailPage {
     }
     const docId: string = this.doc.id;
     await DocumentRepository.getInstance().deletePage(docId, page.id);
-    promptAction.showToast({ message: '已删除该页' });
+    UiFeedback.showToast(this.getUIContext(), '已删除该页');
     const latest: ScanDocument | null = DocumentRepository.getInstance().getDocumentById(docId);
     if (latest !== null && latest.pages.length === 0) {
       await DocumentRepository.getInstance().deleteDocument(docId);
@@ -469,7 +523,7 @@ export struct DocumentDetailPage {
       this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
     } catch (err) {
       Logger.warn('DocumentDetailPage', `addFromGallery cancelled/failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未选择图片' });
+      UiFeedback.showToast(this.getUIContext(), '未选择图片');
     } finally {
       this.isPicking = false;
     }
@@ -493,7 +547,7 @@ export struct DocumentDetailPage {
       this.pageStack.pushPathByName(RouteName.BOOK_SPLIT, param);
     } catch (err) {
       Logger.warn('DocumentDetailPage', `addFromBookSplit cancelled/failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '未选择图片' });
+      UiFeedback.showToast(this.getUIContext(), '未选择图片');
     } finally {
       this.isPicking = false;
     }
@@ -588,6 +642,7 @@ export struct DocumentDetailPage {
             .layoutWeight(1)
         }
         .width('100%')
+        .constraintSize({ minHeight: 40 })
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .borderRadius(10)
         .backgroundColor($r('app.color.brand_primary_soft'))
@@ -663,7 +718,8 @@ export struct DocumentDetailPage {
 
       KnockShareCard({
         supported: this.knockSupported,
-        preparing: this.exportPreparing
+        preparing: this.exportPreparing,
+        active: this.showShareSheet && this.pageVisible
       })
 
       Row({ space: 12 }) {
@@ -737,8 +793,8 @@ export struct DocumentDetailPage {
       .fontColor(this.pdfCompression === level ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
       .textAlign(TextAlign.Center)
       .layoutWeight(1)
-      .constraintSize({ minHeight: 32 })
-      .borderRadius(16)
+      .constraintSize({ minHeight: 40 })
+      .borderRadius(20)
       .backgroundColor(this.pdfCompression === level ? $r('app.color.brand_primary_soft') : $r('app.color.surface_input'))
       .animation({ duration: 160, curve: Curve.EaseOut })
       .clickEffect(AppMotion.CLICK_CHIP)
@@ -777,14 +833,6 @@ export struct DocumentDetailPage {
               .fontColor($r('app.color.ink_primary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .clickEffect(AppMotion.CLICK_CHIP)
-              .onClick(() => {
-                if (this.doc !== null) {
-                  this.renameInput = this.doc.title;
-                  this.suggestedRenameTitle = DocumentRepository.getInstance().getSuggestedTitleForDocument(this.doc.id);
-                  this.showRenameSheet = true;
-                }
-              })
             if (this.doc !== null && this.getCurrentPage() !== null) {
               Text(`第 ${this.currentPageIndex + 1} / ${this.doc.pages.length} 页 · ${this.getCurrentFilterLabel()}`)
                 .fontSize(11)
@@ -792,15 +840,26 @@ export struct DocumentDetailPage {
             }
           }
           .layoutWeight(1)
+          .constraintSize({ minHeight: 40 })
+          .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Start)
+          .clickEffect(AppMotion.CLICK_CHIP)
+          .accessibilityText('点击重命名文档')
+          .onClick(() => {
+            if (this.doc !== null) {
+              this.renameInput = this.doc.title;
+              this.suggestedRenameTitle = DocumentRepository.getInstance().getSuggestedTitleForDocument(this.doc.id);
+              this.showRenameSheet = true;
+            }
+          })
 
           Button(this.isExporting ? '生成中...' : '导出PDF')
-            .height(34)
+            .height(40)
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
             .fontColor(Color.White)
             .backgroundColor($r('app.color.badge_pdf'))
-            .borderRadius(17)
+            .borderRadius(20)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.exportPdf();
@@ -816,12 +875,12 @@ export struct DocumentDetailPage {
           backgroundColor: $r('app.color.surface_page')
         })
 
-        // Main page viewer（cachedCount + 物理弹簧翻页曲线 + sourceSize 限幅解码，滑动零掉帧）
+        // Main page viewer（LazyForEach + cachedCount + 物理弹簧翻页曲线 + sourceSize 限幅解码，滑动零掉帧）
         if (this.doc !== null && this.doc.pages.length > 0) {
           Swiper(this.swiperController) {
-            ForEach(this.doc.pages, (page: ScanPage) => {
+            LazyForEach(this.swiperDataSource, (item: DetailSwiperItem) => {
               Stack() {
-                Image(this.getImageUri(page))
+                Image(item.uri)
                   .width('100%')
                   .height('100%')
                   .objectFit(ImageFit.Contain)
@@ -832,12 +891,11 @@ export struct DocumentDetailPage {
               }
               .width('100%')
               .height('100%')
-            }, (page: ScanPage) => `${page.id}_${page.processedPath}`)
+            }, (item: DetailSwiperItem) => item.key)
           }
           .index(this.currentPageIndex)
           .cachedCount(2)
           .curve(AppMotion.pageSpring())
-          .duration(240)
           .indicator(false)
           .loop(false)
           .onChange((idx: number) => {
@@ -858,9 +916,9 @@ export struct DocumentDetailPage {
                   .fontSize(12)
                   .fontColor($r('app.color.brand_primary'))
               }
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-              .constraintSize({ minHeight: 32 })
-              .borderRadius(16)
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+              .constraintSize({ minHeight: 40 })
+              .borderRadius(20)
               .backgroundColor($r('app.color.brand_primary_soft'))
               .clickEffect(AppMotion.CLICK_CHIP)
               .accessibilityGroup(true)
@@ -889,7 +947,7 @@ export struct DocumentDetailPage {
                       .interpolation(ImageInterpolation.Medium)
                       .draggable(false)
                     Text(`${idx + 1}`)
-                      .fontSize(9)
+                      .fontSize(10)
                       .fontColor(Color.White)
                       .padding({ left: 4, right: 4, top: 1, bottom: 1 })
                       .backgroundColor($r('app.color.scrim_badge'))
@@ -939,9 +997,10 @@ export struct DocumentDetailPage {
                     .fontSize(14)
                     .fontColor([this.currentPageIndex > 0 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary')])
                 }
-                .width(28)
-                .height(28)
+                .width(32)
+                .height(32)
                 .justifyContent(FlexAlign.Center)
+                .responseRegion({ x: -4, y: -4, width: 40, height: 40 })
                 .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('前移一页')
                 .onClick(() => {
@@ -953,9 +1012,10 @@ export struct DocumentDetailPage {
                     .fontSize(14)
                     .fontColor([this.currentPageIndex < this.doc.pages.length - 1 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary')])
                 }
-                .width(28)
-                .height(28)
+                .width(32)
+                .height(32)
                 .justifyContent(FlexAlign.Center)
+                .responseRegion({ x: -4, y: -4, width: 40, height: 40 })
                 .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('后移一页')
                 .onClick(() => {
@@ -1008,9 +1068,11 @@ export struct DocumentDetailPage {
     }
     .hideTitleBar(true)
     .onShown(() => {
+      this.pageVisible = true;
       this.registerKnock();
     })
     .onHidden(() => {
+      this.pageVisible = false;
       this.unregisterKnock();
     })
   }

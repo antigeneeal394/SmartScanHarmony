@@ -123,6 +123,9 @@ export class StorageService {
       file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
       fileIo.readSync(file.fd, buffer);
       return new Uint8Array(buffer);
+    } catch (err) {
+      Logger.error('StorageService', `readFileBytes failed: ${JSON.stringify(err)}`);
+      throw new Error(`读取文件失败: ${filePath}`);
     } finally {
       if (file !== null) {
         try {
@@ -143,6 +146,9 @@ export class StorageService {
       );
       const copyBuf: ArrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
       fileIo.writeSync(file.fd, copyBuf);
+    } catch (err) {
+      Logger.error('StorageService', `writeBytes failed: ${JSON.stringify(err)}`);
+      throw new Error(`写入文件失败: ${filePath}`);
     } finally {
       if (file !== null) {
         try {
@@ -154,20 +160,23 @@ export class StorageService {
     }
   }
 
-  public static writeText(filePath: string, content: string): void {
+  public static async writeTextAsync(filePath: string, content: string): Promise<void> {
     let file: fileIo.File | null = null;
     try {
-      file = fileIo.openSync(
+      file = await fileIo.open(
         filePath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
       );
-      fileIo.writeSync(file.fd, content);
+      await fileIo.write(file.fd, content);
+    } catch (err) {
+      Logger.error('StorageService', `writeTextAsync failed: ${JSON.stringify(err)}`);
+      throw new Error(`写入文本失败: ${filePath}`);
     } finally {
       if (file !== null) {
         try {
-          fileIo.closeSync(file);
+          await fileIo.close(file);
         } catch (e) {
-          Logger.warn('StorageService', `close writeText failed: ${JSON.stringify(e)}`);
+          Logger.warn('StorageService', `close writeTextAsync failed: ${JSON.stringify(e)}`);
         }
       }
     }
@@ -233,6 +242,34 @@ export class StorageService {
       }
     } catch (err) {
       Logger.warn('StorageService', `clearExportsCache failed: ${JSON.stringify(err)}`);
+    }
+    return freed;
+  }
+
+  /** 异步清理导出临时目录，避免文件较多时在 UI 主线程同步遍历与删除。 */
+  public static async clearExportsCacheAsync(): Promise<number> {
+    let freed: number = 0;
+    const dirPath: string = StorageService.getExportsDir();
+    try {
+      const exists: boolean = await fileIo.access(dirPath);
+      if (!exists) {
+        return 0;
+      }
+      const names: string[] = await fileIo.listFile(dirPath);
+      for (let i = 0; i < names.length; i++) {
+        const full: string = `${dirPath}/${names[i]}`;
+        try {
+          const stat: fileIo.Stat = await fileIo.stat(full);
+          if (stat.isFile()) {
+            freed += stat.size;
+            await fileIo.unlink(full);
+          }
+        } catch (e) {
+          Logger.warn('StorageService', `async unlink failed: ${JSON.stringify(e)}`);
+        }
+      }
+    } catch (err) {
+      Logger.warn('StorageService', `clearExportsCacheAsync failed: ${JSON.stringify(err)}`);
     }
     return freed;
   }
