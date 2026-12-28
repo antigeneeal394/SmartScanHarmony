@@ -1,0 +1,23 @@
+{
+  "files": [
+    "**/*.ets"
+  ],
+  "ignore": [
+    "**/src/ohosTest/**/*",
+    "**/src/test/**/*",
+    "**/node_modules/**/*",
+    "**/oh_modules/**/*",
+    "**/build/**/*"
+  ],
+  "ruleSet": [
+    "plugin:@performance/recommended",
+    "plugin:@security/recommended",
+    "plugin:@typescript-eslint/recommended"
+  ],
+  "rules": {
+    "@performance/hp-arkui-use-reusable-component": "warn",
+    "@performance/hp-arkui-no-func-as-arg-for-reusable-component": "warn",
+    "@performance/hp-arkui-avoid-update-auto-state-var-in-aboutToReuse": "warn",
+    "@performance/hp-arkui-load-on-demand": "warn"
+  }
+}

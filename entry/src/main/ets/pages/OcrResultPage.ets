@@ -1,0 +1,340 @@
+import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
+import { StorageKey } from '../common/Constants';
+import { Logger } from '../common/Logger';
+import { OcrResultRouteParam, defaultScanTitle } from '../model/ScanModels';
+import { ExtractedEntities, OcrFormatter, OcrStats } from '../core/OcrFormatter';
+import { OcrService } from '../service/OcrService';
+import { ExportShareService } from '../service/ExportShareService';
+import { DocumentRepository } from '../service/DocumentRepository';
+import { StorageService } from '../service/StorageService';
+
+/**
+ * On-device offline OCR extraction & editing page backed by @kit.CoreVisionKit.
+ */
+@Component
+export struct OcrResultPage {
+  @Consume('pageStack') pageStack: NavPathStack;
+  @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
+  @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @Prop routeParam: OcrResultRouteParam = { docId: '', pageId: '', imagePath: '' };
+
+  @State recognizedText: string = '';
+  @State isRecognizing: boolean = false;
+  @State errorMessage: string = '';
+  @State stats: OcrStats = { charCount: 0, lineCount: 0, nonSpaceCharCount: 0, cjkCount: 0 };
+  @State entities: ExtractedEntities = { phones: [], emails: [], urls: [], dates: [] };
+
+  aboutToAppear(): void {
+    this.loadExistingOrRun();
+  }
+
+  private async loadExistingOrRun(): Promise<void> {
+    if (this.routeParam.docId.length > 0 && this.routeParam.pageId.length > 0) {
+      const doc = DocumentRepository.getInstance().getDocumentById(this.routeParam.docId);
+      if (doc !== null) {
+        for (let i = 0; i < doc.pages.length; i++) {
+          if (doc.pages[i].id === this.routeParam.pageId && doc.pages[i].ocrText.trim().length > 0) {
+            this.applyText(doc.pages[i].ocrText);
+            return;
+          }
+        }
+      }
+    }
+    await this.runOcr();
+  }
+
+  private applyText(text: string): void {
+    this.recognizedText = text;
+    this.stats = OcrFormatter.computeStats(text);
+    this.entities = OcrFormatter.extractEntities(text);
+  }
+
+  private async runOcr(): Promise<void> {
+    if (this.routeParam.imagePath.length === 0 || this.isRecognizing) {
+      return;
+    }
+    this.isRecognizing = true;
+    this.errorMessage = '';
+    const output = await OcrService.recognizeImageFile(this.routeParam.imagePath);
+    this.isRecognizing = false;
+
+    if (!output.success) {
+      this.errorMessage = output.errorMessage;
+      return;
+    }
+
+    const finalText: string = output.formattedText.length > 0 ? output.formattedText : output.rawText;
+    this.applyText(finalText);
+    if (finalText.length === 0) {
+      promptAction.showToast({ message: '未在图片中检测到文字' });
+    } else if (this.routeParam.docId.length > 0 && this.routeParam.pageId.length > 0) {
+      await DocumentRepository.getInstance().updatePageOcr(
+        this.routeParam.docId,
+        this.routeParam.pageId,
+        finalText
+      );
+      promptAction.showToast({ message: '识别完成并已自动关联到文档' });
+    }
+  }
+
+  private async copyText(text: string, hint: string): Promise<void> {
+    if (text.trim().length === 0) {
+      return;
+    }
+    try {
+      await ExportShareService.copyTextToClipboard(text);
+      promptAction.showToast({ message: hint });
+    } catch (err) {
+      Logger.warn('OcrResultPage', `copy failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '复制失败' });
+    }
+  }
+
+  private async saveToDoc(): Promise<void> {
+    if (this.routeParam.docId.length > 0 && this.routeParam.pageId.length > 0) {
+      await DocumentRepository.getInstance().updatePageOcr(
+        this.routeParam.docId,
+        this.routeParam.pageId,
+        this.recognizedText
+      );
+      promptAction.showToast({ message: '已保存修改，首页可直接搜索此文本' });
+    } else {
+      promptAction.showToast({ message: '当前为独立识别模式，可点击下方导出 TXT' });
+    }
+  }
+
+  private async exportTxtFile(): Promise<void> {
+    if (this.recognizedText.trim().length === 0) {
+      promptAction.showToast({ message: '没有可导出的文本' });
+      return;
+    }
+    const context = getContext(this) as common.UIAbilityContext;
+    const name: string = `${defaultScanTitle('OCR文本')}.txt`;
+    const tempPath: string = StorageService.buildExportFilePath(name);
+    try {
+      StorageService.writeText(tempPath, this.recognizedText);
+      const saved: boolean = await ExportShareService.saveFileToUserDirectory(
+        context,
+        tempPath,
+        name,
+        ['文本文件(.txt)|.txt']
+      );
+      if (saved) {
+        promptAction.showToast({ message: 'TXT 文件已保存' });
+      }
+    } catch (err) {
+      Logger.warn('OcrResultPage', `exportTxt failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '导出失败' });
+    }
+  }
+
+  private async shareText(): Promise<void> {
+    if (this.recognizedText.trim().length === 0) {
+      return;
+    }
+    const context = getContext(this) as common.UIAbilityContext;
+    try {
+      await ExportShareService.sharePlainText(context, 'OCR 识别结果', this.recognizedText);
+    } catch (err) {
+      Logger.warn('OcrResultPage', `operation cancelled/failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '调起系统分享失败' });
+    }
+  }
+
+  @Builder
+  private entityRow(label: string, items: string[]) {
+    if (items.length > 0) {
+      Row({ space: 8 }) {
+        Text(label)
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink_tertiary'))
+          .flexShrink(0)
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(items, (val: string) => {
+              Text(val)
+                .fontSize(12)
+                .fontColor($r('app.color.brand_accent'))
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .borderRadius(10)
+                .backgroundColor($r('app.color.brand_accent_soft'))
+                .onClick(() => {
+                  this.copyText(val, `已复制：${val}`);
+                })
+            }, (val: string) => val)
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .layoutWeight(1)
+      }
+      .width('100%')
+    }
+  }
+
+  build() {
+    NavDestination() {
+      Column() {
+        // Header
+        Row({ space: 8 }) {
+          Text('‹')
+            .fontSize(28)
+            .fontColor($r('app.color.ink_primary'))
+            .width(36)
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              this.pageStack.pop();
+            })
+
+          Text('OCR 文字提取')
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink_primary'))
+            .layoutWeight(1)
+
+          Button('重新识别')
+            .height(32)
+            .fontSize(12)
+            .fontColor($r('app.color.brand_primary'))
+            .backgroundColor($r('app.color.brand_primary_soft'))
+            .borderRadius(16)
+            .onClick(() => {
+              this.runOcr();
+            })
+        }
+        .width('100%')
+        .padding({ left: 8, right: 14, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .backgroundColor($r('app.color.surface_card'))
+        .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
+
+        if (this.isRecognizing) {
+          Column({ space: 12 }) {
+            LoadingProgress().width(40).height(40).color($r('app.color.brand_primary'))
+            Text('正在调用端侧离线 OCR 识别...')
+              .fontSize(14)
+              .fontColor($r('app.color.ink_secondary'))
+            Text('支持简体中文、繁体中文、英文、日文、韩文')
+              .fontSize(12)
+              .fontColor($r('app.color.ink_tertiary'))
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+        } else {
+          Column({ space: 12 }) {
+            if (this.errorMessage.length > 0) {
+              Text(this.errorMessage)
+                .fontSize(13)
+                .fontColor($r('app.color.danger'))
+                .padding(12)
+                .width('100%')
+                .borderRadius(12)
+                .backgroundColor($r('app.color.danger_soft'))
+            }
+
+            // Stats bar
+            Row({ space: 16 }) {
+              Text(`字符 ${this.stats.nonSpaceCharCount}`).fontSize(12).fontColor($r('app.color.ink_secondary'))
+              Text(`段落 ${this.stats.lineCount}`).fontSize(12).fontColor($r('app.color.ink_secondary'))
+              Text(`汉字 ${this.stats.cjkCount}`).fontSize(12).fontColor($r('app.color.ink_secondary'))
+              Blank()
+              Text('智能排版')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.brand_primary'))
+                .onClick(() => {
+                  this.applyText(OcrFormatter.cleanAndFormat(this.recognizedText));
+                  promptAction.showToast({ message: '已重新整理段落' });
+                })
+            }
+            .width('100%')
+            .padding({ left: 4, right: 4 })
+
+            // Editable OCR text area
+            TextArea({ text: this.recognizedText, placeholder: '识别出的文字会显示在这里，也可直接手动编辑校对...' })
+              .layoutWeight(1)
+              .width('100%')
+              .fontSize(15)
+              .lineHeight(24)
+              .borderRadius(14)
+              .padding(14)
+              .backgroundColor($r('app.color.surface_card'))
+              .border({ width: 0.6, color: $r('app.color.border_subtle') })
+              .onChange((val: string) => {
+                this.applyText(val);
+              })
+
+            // Smart extracted chips
+            this.entityRow('电话', this.entities.phones)
+            this.entityRow('邮箱', this.entities.emails)
+            this.entityRow('日期', this.entities.dates)
+            this.entityRow('网址', this.entities.urls)
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .padding(16)
+        }
+
+        // Bottom actions
+        Row({ space: 10 }) {
+          Button('复制全文')
+            .layoutWeight(1)
+            .height(44)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.brand_primary'))
+            .borderRadius(22)
+            .onClick(() => {
+              this.copyText(this.recognizedText, '已复制全部文字');
+            })
+
+          Button('保存文本')
+            .height(44)
+            .fontSize(14)
+            .fontColor($r('app.color.ink_primary'))
+            .backgroundColor($r('app.color.surface_card'))
+            .borderRadius(22)
+            .padding({ left: 16, right: 16 })
+            .border({ width: 0.6, color: $r('app.color.border_subtle') })
+            .onClick(() => {
+              this.saveToDoc();
+            })
+
+          Button('TXT')
+            .height(44)
+            .fontSize(14)
+            .fontColor($r('app.color.ink_primary'))
+            .backgroundColor($r('app.color.surface_card'))
+            .borderRadius(22)
+            .padding({ left: 14, right: 14 })
+            .border({ width: 0.6, color: $r('app.color.border_subtle') })
+            .onClick(() => {
+              this.exportTxtFile();
+            })
+
+          Button('分享')
+            .height(44)
+            .fontSize(14)
+            .fontColor($r('app.color.brand_accent'))
+            .backgroundColor($r('app.color.brand_accent_soft'))
+            .borderRadius(22)
+            .padding({ left: 14, right: 14 })
+            .onClick(() => {
+              this.shareText();
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: Math.max(12, this.bottomInsetVp + 8) })
+        .backgroundColor($r('app.color.surface_elevated'))
+        .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('app.color.surface_page'))
+    }
+    .hideTitleBar(true)
+  }
+}

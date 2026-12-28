@@ -1,0 +1,180 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#0F1418"
+    },
+    {
+      "name": "brand_primary",
+      "value": "#20B896"
+    },
+    {
+      "name": "brand_primary_pressed",
+      "value": "#179A7C"
+    },
+    {
+      "name": "brand_primary_soft",
+      "value": "#11312A"
+    },
+    {
+      "name": "brand_accent",
+      "value": "#58A6FF"
+    },
+    {
+      "name": "brand_accent_soft",
+      "value": "#14263D"
+    },
+    {
+      "name": "surface_page",
+      "value": "#0F1418"
+    },
+    {
+      "name": "surface_card",
+      "value": "#182026"
+    },
+    {
+      "name": "surface_elevated",
+      "value": "#202A33"
+    },
+    {
+      "name": "surface_input",
+      "value": "#232D36"
+    },
+    {
+      "name": "surface_overlay",
+      "value": "#B3000000"
+    },
+    {
+      "name": "ink_primary",
+      "value": "#F0F4F8"
+    },
+    {
+      "name": "ink_secondary",
+      "value": "#AAB4BE"
+    },
+    {
+      "name": "ink_tertiary",
+      "value": "#737F8C"
+    },
+    {
+      "name": "ink_on_brand",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "border_subtle",
+      "value": "#2A3540"
+    },
+    {
+      "name": "danger",
+      "value": "#F28B82"
+    },
+    {
+      "name": "danger_soft",
+      "value": "#3B1E1D"
+    },
+    {
+      "name": "warning",
+      "value": "#F7B731"
+    },
+    {
+      "name": "warning_soft",
+      "value": "#3B2D12"
+    },
+    {
+      "name": "badge_pdf",
+      "value": "#F28B82"
+    },
+    {
+      "name": "badge_ocr",
+      "value": "#58A6FF"
+    },
+    {
+      "name": "badge_id",
+      "value": "#BC8CFF"
+    },
+    {
+      "name": "badge_sheet",
+      "value": "#20B896"
+    },
+    {
+      "name": "crop_handle",
+      "value": "#2EE6BC"
+    },
+    {
+      "name": "crop_line",
+      "value": "#2EE6BC"
+    },
+    {
+      "name": "scrim_badge",
+      "value": "#B3000000"
+    },
+    {
+      "name": "scrim_soft",
+      "value": "#66000000"
+    },
+    {
+      "name": "star_active",
+      "value": "#FFB937"
+    },
+    {
+      "name": "shadow_card",
+      "value": "#00000000"
+    },
+    {
+      "name": "editor_bg",
+      "value": "#000000"
+    },
+    {
+      "name": "editor_bar",
+      "value": "#0B0E12"
+    },
+    {
+      "name": "editor_busy_bg",
+      "value": "#CC000000"
+    },
+    {
+      "name": "editor_accent",
+      "value": "#00D4A6"
+    },
+    {
+      "name": "on_dark_primary",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "on_dark_secondary",
+      "value": "#D9FFFFFF"
+    },
+    {
+      "name": "on_dark_tertiary",
+      "value": "#B3FFFFFF"
+    },
+    {
+      "name": "on_dark_disabled",
+      "value": "#55FFFFFF"
+    },
+    {
+      "name": "scan_fab_shadow",
+      "value": "#00000000"
+    },
+    {
+      "name": "tint_blue",
+      "value": "#1A2A40"
+    },
+    {
+      "name": "tint_green",
+      "value": "#14302A"
+    },
+    {
+      "name": "tint_purple",
+      "value": "#2A2140"
+    },
+    {
+      "name": "tint_orange",
+      "value": "#3A2A14"
+    },
+    {
+      "name": "tint_red",
+      "value": "#3A1C1A"
+    }
+  ]
+}

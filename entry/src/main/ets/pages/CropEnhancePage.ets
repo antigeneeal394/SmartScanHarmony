@@ -1,0 +1,553 @@
+import { fileUri } from '@kit.CoreFileKit';
+import { image } from '@kit.ImageKit';
+import { promptAction } from '@kit.ArkUI';
+import { FolderId, RouteName, StorageKey } from '../common/Constants';
+import { Logger } from '../common/Logger';
+import {
+  CropEnhanceRouteParam,
+  DocumentDetailRouteParam,
+  QuadCorners,
+  ScanFilterType,
+  ScanPage,
+  cloneCorners,
+  createDefaultCorners,
+  defaultScanTitle,
+  generateId
+} from '../model/ScanModels';
+import { DocumentRepository } from '../service/DocumentRepository';
+import { ImageIOService } from '../service/ImageIOService';
+import { CropOverlayView } from '../components/CropOverlayView';
+import { FilterStrip } from '../components/FilterStrip';
+
+interface DraftPageItem {
+  originalPath: string;
+  corners: QuadCorners;
+  rotation: number;
+  filter: ScanFilterType;
+  naturalWidth: number;
+  naturalHeight: number;
+}
+
+/**
+ * Interactive 4-point perspective crop, rotation, and 6-mode filter enhancement editor.
+ * Supports both single-page re-editing and batch gallery import.
+ */
+@Component
+export struct CropEnhancePage {
+  @Consume('pageStack') pageStack: NavPathStack;
+  @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
+  @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @Prop routeParam: CropEnhanceRouteParam = {
+    imagePaths: [],
+    targetDocId: '',
+    editingPageId: '',
+    suggestedTitle: ''
+  };
+
+  /**
+   * 草稿数据不直接参与 UI 渲染，使用普通成员变量即可（状态管理最佳实践：
+   * 非 UI 相关数据不要用 @State 装饰，避免无意义的代理开销；且 @State 数组元素属性的修改本就不会触发刷新）。
+   * UI 只依赖 draftCount 与 active* 系列状态变量。
+   */
+  private drafts: DraftPageItem[] = [];
+  @State draftCount: number = 0;
+  @State currentIndex: number = 0;
+  /** 用户是否做过任何编辑（用于返回时的放弃确认）。 */
+  private dirty: boolean = false;
+  @State stepMode: number = 0; // 0 = 裁剪矫正, 1 = 滤镜增强
+  @State activeCorners: QuadCorners = createDefaultCorners();
+  @State activeFilter: ScanFilterType = ScanFilterType.ENHANCED;
+  @State activeRotation: number = 0;
+  @State activeImgW: number = 1000;
+  @State activeImgH: number = 1400;
+  @State previewPixelMap: image.PixelMap | null = null;
+  @State isBusy: boolean = false;
+  @State busyMessage: string = '';
+
+  aboutToAppear(): void {
+    this.initDrafts();
+  }
+
+  aboutToDisappear(): void {
+    this.releasePreview();
+  }
+
+  private releasePreview(): void {
+    if (this.previewPixelMap !== null) {
+      this.previewPixelMap.release().catch((err: Error) => {
+        Logger.warn('CropEnhancePage', `releasePreview failed: ${err.message}`);
+      });
+      this.previewPixelMap = null;
+    }
+  }
+
+  private async initDrafts(): Promise<void> {
+    const repo = DocumentRepository.getInstance();
+    const settings = repo.getSettings();
+    const items: DraftPageItem[] = [];
+
+    if (this.routeParam.editingPageId.length > 0 && this.routeParam.targetDocId.length > 0) {
+      const doc = repo.getDocumentById(this.routeParam.targetDocId);
+      if (doc !== null) {
+        for (let i = 0; i < doc.pages.length; i++) {
+          const p = doc.pages[i];
+          if (p.id === this.routeParam.editingPageId) {
+            items.push({
+              originalPath: p.originalPath,
+              corners: cloneCorners(p.corners),
+              rotation: p.rotation,
+              filter: p.filter,
+              naturalWidth: p.width > 0 ? p.width : 1000,
+              naturalHeight: p.height > 0 ? p.height : 1400
+            });
+            break;
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < this.routeParam.imagePaths.length; i++) {
+        items.push({
+          originalPath: this.routeParam.imagePaths[i],
+          corners: createDefaultCorners(),
+          rotation: 0,
+          filter: settings.defaultFilter,
+          naturalWidth: 1000,
+          naturalHeight: 1400
+        });
+      }
+    }
+
+    if (items.length === 0) {
+      promptAction.showToast({ message: '没有可编辑的图片' });
+      this.pageStack.pop();
+      return;
+    }
+
+    this.drafts = items;
+    this.draftCount = items.length;
+    this.currentIndex = 0;
+    this.syncActiveFromDraft(0);
+
+    // Measure natural size & auto-detect corners on initial import
+    this.isBusy = true;
+    this.busyMessage = '正在智能检测文档边缘...';
+    for (let i = 0; i < this.drafts.length; i++) {
+      try {
+        const rgba = await ImageIOService.decodeToRgba(this.drafts[i].originalPath, 420);
+        this.drafts[i].naturalWidth = rgba.width;
+        this.drafts[i].naturalHeight = rgba.height;
+        if (settings.autoCrop && this.routeParam.editingPageId.length === 0) {
+          this.drafts[i].corners = await ImageIOService.detectDocumentCorners(this.drafts[i].originalPath);
+        }
+      } catch (err) {
+        Logger.warn('CropEnhancePage', `autoDetect failed: ${JSON.stringify(err)}`);
+      }
+    }
+    this.syncActiveFromDraft(this.currentIndex);
+    this.isBusy = false;
+  }
+
+  private syncActiveFromDraft(idx: number): void {
+    const item = this.drafts[idx];
+    this.activeCorners = cloneCorners(item.corners);
+    this.activeFilter = item.filter;
+    this.activeRotation = item.rotation;
+    this.activeImgW = item.naturalWidth;
+    this.activeImgH = item.naturalHeight;
+  }
+
+  private commitActiveToDraft(): void {
+    if (this.drafts.length === 0) {
+      return;
+    }
+    const item = this.drafts[this.currentIndex];
+    if (item.rotation !== this.activeRotation || item.filter !== this.activeFilter ||
+      JSON.stringify(item.corners) !== JSON.stringify(this.activeCorners)) {
+      this.dirty = true;
+    }
+    item.corners = cloneCorners(this.activeCorners);
+    item.filter = this.activeFilter;
+    item.rotation = this.activeRotation;
+  }
+
+  private async switchPage(nextIdx: number): Promise<void> {
+    if (nextIdx < 0 || nextIdx >= this.drafts.length || nextIdx === this.currentIndex) {
+      return;
+    }
+    this.commitActiveToDraft();
+    this.currentIndex = nextIdx;
+    this.syncActiveFromDraft(nextIdx);
+    if (this.stepMode === 1) {
+      await this.refreshFilterPreview();
+    }
+  }
+
+  private async autoDetectCurrent(): Promise<void> {
+    if (this.drafts.length === 0) {
+      return;
+    }
+    this.isBusy = true;
+    this.busyMessage = '重新检测边界...';
+    try {
+      const detected = await ImageIOService.detectDocumentCorners(this.drafts[this.currentIndex].originalPath);
+      this.activeCorners = cloneCorners(detected);
+      this.commitActiveToDraft();
+      promptAction.showToast({ message: '已自动吸附文档边缘' });
+    } catch (err) {
+      Logger.warn('CropEnhancePage', `autoDetectCurrent failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '未能识别边缘，请手动拖拽四角' });
+    } finally {
+      this.isBusy = false;
+    }
+  }
+
+  private async refreshFilterPreview(): Promise<void> {
+    if (this.drafts.length === 0) {
+      return;
+    }
+    this.commitActiveToDraft();
+    this.isBusy = true;
+    this.busyMessage = '正在渲染滤镜效果...';
+    try {
+      const item = this.drafts[this.currentIndex];
+      const nextPm: image.PixelMap = await ImageIOService.renderFilterPreview(
+        item.originalPath,
+        item.corners,
+        item.rotation,
+        item.filter
+      );
+      this.releasePreview();
+      this.previewPixelMap = nextPm;
+    } catch (err) {
+      Logger.error('CropEnhancePage', `renderFilterPreview failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '滤镜预览失败' });
+    } finally {
+      this.isBusy = false;
+    }
+  }
+
+  private async enterFilterStep(): Promise<void> {
+    this.commitActiveToDraft();
+    this.stepMode = 1;
+    await this.refreshFilterPreview();
+  }
+
+  private rotateRight(): void {
+    this.activeRotation = (this.activeRotation + 90) % 360;
+    this.commitActiveToDraft();
+    if (this.stepMode === 1) {
+      this.refreshFilterPreview();
+    }
+  }
+
+  private applyFilterToAll(): void {
+    this.commitActiveToDraft();
+    for (let i = 0; i < this.drafts.length; i++) {
+      this.drafts[i].filter = this.activeFilter;
+    }
+    promptAction.showToast({ message: `已将滤镜应用至全部 ${this.drafts.length} 页` });
+  }
+
+  private async saveAndFinish(): Promise<void> {
+    if (this.isBusy || this.drafts.length === 0) {
+      return;
+    }
+    this.commitActiveToDraft();
+    this.isBusy = true;
+    this.dirty = false;
+    const repo = DocumentRepository.getInstance();
+    const quality: number = repo.getSettings().jpegQuality;
+
+    try {
+      const processedPages: ScanPage[] = [];
+      for (let i = 0; i < this.drafts.length; i++) {
+        this.busyMessage = `正在处理第 ${i + 1} / ${this.drafts.length} 页...`;
+        const d = this.drafts[i];
+        const out = await ImageIOService.processAndSaveScan(
+          d.originalPath,
+          d.corners,
+          d.rotation,
+          d.filter,
+          quality
+        );
+        processedPages.push({
+          id: this.routeParam.editingPageId.length > 0 && i === 0
+            ? this.routeParam.editingPageId
+            : generateId('pg'),
+          originalPath: d.originalPath,
+          processedPath: out.processedPath,
+          width: out.width,
+          height: out.height,
+          rotation: d.rotation,
+          filter: d.filter,
+          corners: cloneCorners(d.corners),
+          ocrText: '',
+          createdAt: Date.now()
+        });
+      }
+
+      if (this.routeParam.editingPageId.length > 0 && this.routeParam.targetDocId.length > 0) {
+        const doc = repo.getDocumentById(this.routeParam.targetDocId);
+        if (doc !== null) {
+          for (let i = 0; i < doc.pages.length; i++) {
+            if (doc.pages[i].id === this.routeParam.editingPageId) {
+              processedPages[0].ocrText = doc.pages[i].ocrText;
+              break;
+            }
+          }
+        }
+        await repo.updatePage(this.routeParam.targetDocId, processedPages[0]);
+        promptAction.showToast({ message: '页面已更新' });
+        this.pageStack.pop();
+      } else if (this.routeParam.targetDocId.length > 0) {
+        await repo.appendPagesToDocument(this.routeParam.targetDocId, processedPages);
+        promptAction.showToast({ message: `已添加 ${processedPages.length} 页` });
+        this.pageStack.pop();
+      } else {
+        const title: string = this.routeParam.suggestedTitle.length > 0
+          ? this.routeParam.suggestedTitle
+          : defaultScanTitle('扫描文档');
+        const created = await repo.createDocument(title, processedPages, FolderId.DEFAULT);
+        const param: DocumentDetailRouteParam = { docId: created.id };
+        this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+      }
+    } catch (err) {
+      Logger.error('CropEnhancePage', `saveAndFinish failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '图像处理失败，请重试' });
+    } finally {
+      this.isBusy = false;
+    }
+  }
+
+  /**
+   * 返回拦截：存在未保存编辑时二次确认，避免误触返回丢失裁剪结果。
+   * @returns true 表示已拦截系统返回
+   */
+  private handleBack(): boolean {
+    if (this.isBusy) {
+      return true;
+    }
+    this.commitActiveToDraft();
+    if (!this.dirty) {
+      this.pageStack.pop();
+      return true;
+    }
+    AlertDialog.show({
+      title: '放弃编辑？',
+      message: '当前裁剪与滤镜调整尚未保存，返回后将丢失。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '继续编辑',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '放弃',
+        fontColor: $r('app.color.danger'),
+        action: () => {
+          this.dirty = false;
+          this.pageStack.pop();
+        }
+      }
+    });
+    return true;
+  }
+
+  private getCurrentOriginalUri(): string {
+    if (this.drafts.length === 0) {
+      return '';
+    }
+    const p: string = this.drafts[this.currentIndex].originalPath;
+    return p.startsWith('file://') ? p : fileUri.getUriFromPath(p);
+  }
+
+  build() {
+    NavDestination() {
+      Column() {
+        // Top dark editor bar
+        Row() {
+          Text('取消')
+            .fontSize(15)
+            .fontColor($r('app.color.on_dark_primary'))
+            .height(40)
+            .padding({ left: 6, right: 10 })
+            .onClick(() => {
+              this.handleBack();
+            })
+
+          Blank()
+
+          Column({ space: 2 }) {
+            Text(this.stepMode === 0 ? '透视裁剪矫正' : '图像滤镜增强')
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.on_dark_primary'))
+            if (this.draftCount > 1) {
+              Text(`第 ${this.currentIndex + 1} / ${this.draftCount} 页`)
+                .fontSize(11)
+                .fontColor($r('app.color.on_dark_tertiary'))
+            }
+          }
+
+          Blank()
+
+          if (this.stepMode === 0) {
+            Button('下一步')
+              .height(34)
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.on_dark_primary'))
+              .backgroundColor($r('app.color.brand_primary'))
+              .borderRadius(17)
+              .onClick(() => {
+                this.enterFilterStep();
+              })
+          } else {
+            Button('保存')
+              .height(34)
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.on_dark_primary'))
+              .backgroundColor($r('app.color.brand_primary'))
+              .borderRadius(17)
+              .onClick(() => {
+                this.saveAndFinish();
+              })
+          }
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .backgroundColor($r('app.color.editor_bar'))
+
+        // Main preview / crop stage
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.stepMode === 0 && this.draftCount > 0) {
+            Image(this.getCurrentOriginalUri())
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Contain)
+            CropOverlayView({
+              corners: $activeCorners,
+              imageWidth: this.activeImgW,
+              imageHeight: this.activeImgH
+            })
+              .width('100%')
+              .height('100%')
+          } else if (this.previewPixelMap !== null) {
+            Image(this.previewPixelMap)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Contain)
+          }
+
+          if (this.isBusy) {
+            Column({ space: 10 }) {
+              LoadingProgress().width(36).height(36).color($r('app.color.editor_accent'))
+              Text(this.busyMessage)
+                .fontSize(13)
+                .fontColor($r('app.color.on_dark_primary'))
+            }
+            .padding({ left: 22, right: 22, top: 18, bottom: 18 })
+            .borderRadius(14)
+            .backgroundColor($r('app.color.editor_busy_bg'))
+          }
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .backgroundColor($r('app.color.editor_bg'))
+
+        // Bottom controls
+        Column({ space: 8 }) {
+          // Multi-page switcher bar
+          if (this.draftCount > 1) {
+            Row({ space: 16 }) {
+              Text('‹ 上一页')
+                .fontSize(13)
+                .fontColor(this.currentIndex > 0 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
+                .onClick(() => {
+                  this.switchPage(this.currentIndex - 1);
+                })
+              Text(`${this.currentIndex + 1} / ${this.draftCount}`)
+                .fontSize(13)
+                .fontColor($r('app.color.editor_accent'))
+                .fontWeight(FontWeight.Bold)
+              Text('下一页 ›')
+                .fontSize(13)
+                .fontColor(this.currentIndex < this.draftCount - 1 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
+                .onClick(() => {
+                  this.switchPage(this.currentIndex + 1);
+                })
+            }
+            .padding({ top: 6 })
+          }
+
+          if (this.stepMode === 0) {
+            Row() {
+              this.toolIconAction('✨', '自动边缘', () => {
+                this.autoDetectCurrent();
+              })
+              this.toolIconAction('⬜', '全图框选', () => {
+                this.activeCorners = createDefaultCorners();
+                this.commitActiveToDraft();
+              })
+              this.toolIconAction('↻', '旋转90°', () => {
+                this.rotateRight();
+              })
+            }
+            .width('100%')
+            .padding({ top: 6, bottom: 8 })
+          } else {
+            FilterStrip({
+              selectedFilter: this.activeFilter,
+              onSelect: (filter: ScanFilterType) => {
+                this.activeFilter = filter;
+                this.refreshFilterPreview();
+              }
+            })
+
+            Row() {
+              this.toolIconAction('✂️', '返回裁剪', () => {
+                this.stepMode = 0;
+              })
+              this.toolIconAction('↻', '旋转90°', () => {
+                this.rotateRight();
+              })
+              if (this.draftCount > 1) {
+                this.toolIconAction('📋', '应用全部', () => {
+                  this.applyFilterToAll();
+                })
+              }
+            }
+            .width('100%')
+            .padding({ bottom: 8 })
+          }
+        }
+        .width('100%')
+        .padding({ bottom: Math.max(12, this.bottomInsetVp + 6) })
+        .backgroundColor($r('app.color.editor_bar'))
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('app.color.editor_bg'))
+    }
+    .hideTitleBar(true)
+    .onBackPressed(() => this.handleBack())
+  }
+
+  @Builder
+  private toolIconAction(icon: string, label: string, onTap: () => void) {
+    Column({ space: 4 }) {
+      Text(icon).fontSize(19).fontColor($r('app.color.on_dark_primary'))
+      Text(label).fontSize(12).fontColor($r('app.color.on_dark_secondary'))
+    }
+    .layoutWeight(1)
+    .constraintSize({ minHeight: 48 })
+    .justifyContent(FlexAlign.Center)
+    .padding({ top: 6, bottom: 6 })
+    .accessibilityText(label)
+    .onClick(() => {
+      onTap();
+    })
+  }
+}

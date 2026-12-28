@@ -1,0 +1,633 @@
+import { fileUri } from '@kit.CoreFileKit';
+import { promptAction } from '@kit.ArkUI';
+import { AppConstants, FolderId, RouteName, StorageKey } from '../common/Constants';
+import {
+  CropEnhanceRouteParam,
+  DocumentCardItem,
+  DocumentDetailRouteParam,
+  ScanDocument,
+  ScanFolder,
+  SortMode,
+  ViewLayoutMode,
+  defaultScanTitle
+} from '../model/ScanModels';
+import { DocumentRepository } from '../service/DocumentRepository';
+import { ExportShareService } from '../service/ExportShareService';
+import { DocumentCard, DocumentCardDataSource } from '../components/DocumentCard';
+import { EmptyStateView } from '../components/EmptyStateView';
+import { Logger } from '../common/Logger';
+
+@Component
+export struct DocumentsHomePage {
+  @Consume('pageStack') pageStack: NavPathStack;
+  @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
+  @StorageProp(StorageKey.WINDOW_WIDTH_VP) windowWidthVp: number = 390;
+  @StorageProp(StorageKey.DOCS_VERSION) @Watch('refreshList') docsVersion: number = 0;
+
+  /** 仅用于空态判断；列表数据走 LazyForEach 数据源，避免 @State 数组深度代理与全量 diff。 */
+  @State docCount: number = 0;
+  private dataSource: DocumentCardDataSource = new DocumentCardDataSource();
+  private searchTimer: number = -1;
+  @State folders: ScanFolder[] = [];
+  @State selectedFolderId: string = FolderId.ALL;
+  @State keyword: string = '';
+  @State sortMode: SortMode = SortMode.UPDATED_DESC;
+  @State layoutMode: ViewLayoutMode = ViewLayoutMode.GRID;
+
+  @State showMoreSheet: boolean = false;
+  @State activeDoc: ScanDocument | null = null;
+  @State showRenameSheet: boolean = false;
+  @State renameInput: string = '';
+  @State showNewFolderSheet: boolean = false;
+  @State newFolderInput: string = '';
+
+  onRequestScan: () => void = () => {};
+
+  aboutToAppear(): void {
+    this.layoutMode = DocumentRepository.getInstance().getSettings().viewMode;
+    this.refreshList();
+  }
+
+  aboutToDisappear(): void {
+    if (this.searchTimer !== -1) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
+  }
+
+  private refreshList(): void {
+    const repo: DocumentRepository = DocumentRepository.getInstance();
+    this.folders = repo.getFolders();
+    const docs: ScanDocument[] = repo.queryDocuments(this.selectedFolderId, this.keyword, this.sortMode);
+    const items: DocumentCardItem[] = [];
+    for (let i = 0; i < docs.length; i++) {
+      items.push(this.toCardItem(docs[i], repo));
+    }
+    this.dataSource.setItems(items);
+    this.docCount = items.length;
+  }
+
+  /** 预先计算卡片所需的全部字段，避免在复用组件入参中调用函数（@performance/hp-arkui-no-func-as-arg-for-reusable-component）。 */
+  private toCardItem(doc: ScanDocument, repo: DocumentRepository): DocumentCardItem {
+    let cover: string = '';
+    let hasOcr: boolean = false;
+    if (doc.pages.length > 0) {
+      const p = doc.pages[0];
+      const target: string = p.processedPath.length > 0 ? p.processedPath : p.originalPath;
+      if (target.length > 0) {
+        cover = target.startsWith('file://') ? target : fileUri.getUriFromPath(target);
+      }
+    }
+    for (let i = 0; i < doc.pages.length; i++) {
+      if (doc.pages[i].ocrText.trim().length > 0) {
+        hasOcr = true;
+        break;
+      }
+    }
+    return {
+      id: doc.id,
+      title: doc.title,
+      coverUri: cover,
+      pageCount: doc.pages.length,
+      hasOcr: hasOcr,
+      isStarred: doc.isStarred,
+      updatedAt: doc.updatedAt,
+      folderName: repo.getFolderName(doc.folderId)
+    };
+  }
+
+  /** 搜索输入防抖，避免每次按键都触发全量查询与列表重载。 */
+  private scheduleSearch(): void {
+    if (this.searchTimer !== -1) {
+      clearTimeout(this.searchTimer);
+    }
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = -1;
+      this.refreshList();
+    }, 250);
+  }
+
+  // 回调以箭头函数字段定义：this 绑定稳定，且只携带 docId，适配组件复用
+  private handleOpen = (docId: string): void => {
+    const param: DocumentDetailRouteParam = { docId: docId };
+    this.pageStack.pushPathByName(RouteName.DOCUMENT_DETAIL, param);
+  }
+
+  private handleToggleStar = (docId: string): void => {
+    DocumentRepository.getInstance().toggleStar(docId);
+  }
+
+  private handleMore = (docId: string): void => {
+    this.activeDoc = DocumentRepository.getInstance().getDocumentById(docId);
+    if (this.activeDoc !== null) {
+      this.showMoreSheet = true;
+    }
+  }
+
+  private confirmDelete(doc: ScanDocument): void {
+    AlertDialog.show({
+      title: '删除文档',
+      message: `确定删除「${doc.title}」吗？删除后将无法恢复。`,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.danger'),
+        action: async () => {
+          await DocumentRepository.getInstance().deleteDocument(doc.id);
+          promptAction.showToast({ message: '文档已删除' });
+        }
+      }
+    });
+  }
+
+  private getGridColumns(): string {
+    if (this.windowWidthVp >= 840) {
+      return '1fr 1fr 1fr 1fr';
+    }
+    if (this.windowWidthVp >= AppConstants.WIDE_BREAKPOINT_VP) {
+      return '1fr 1fr 1fr';
+    }
+    return '1fr 1fr';
+  }
+
+  private cycleSort(): void {
+    if (this.sortMode === SortMode.UPDATED_DESC) {
+      this.sortMode = SortMode.CREATED_DESC;
+      promptAction.showToast({ message: '按创建时间排序' });
+    } else if (this.sortMode === SortMode.CREATED_DESC) {
+      this.sortMode = SortMode.TITLE_ASC;
+      promptAction.showToast({ message: '按名称排序' });
+    } else if (this.sortMode === SortMode.TITLE_ASC) {
+      this.sortMode = SortMode.PAGE_COUNT_DESC;
+      promptAction.showToast({ message: '按页数排序' });
+    } else {
+      this.sortMode = SortMode.UPDATED_DESC;
+      promptAction.showToast({ message: '按最近修改排序' });
+    }
+    this.refreshList();
+  }
+
+  private async toggleLayout(): Promise<void> {
+    const next: ViewLayoutMode =
+      this.layoutMode === ViewLayoutMode.GRID ? ViewLayoutMode.LIST : ViewLayoutMode.GRID;
+    this.layoutMode = next;
+    const repo: DocumentRepository = DocumentRepository.getInstance();
+    const s = repo.getSettings();
+    s.viewMode = next;
+    await repo.updateSettings(s);
+  }
+
+  private async importQuick(): Promise<void> {
+    try {
+      const paths: string[] = await ExportShareService.pickImagesFromGallery();
+      if (paths.length === 0) {
+        return;
+      }
+      const param: CropEnhanceRouteParam = {
+        imagePaths: paths,
+        targetDocId: '',
+        editingPageId: '',
+        suggestedTitle: defaultScanTitle('扫描文档')
+      };
+      this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
+    } catch (err) {
+      Logger.warn('DocumentsHomePage', `importQuick cancelled/failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '未选择图片' });
+    }
+  }
+
+  @Builder
+  private folderChip(id: string, label: string) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.selectedFolderId === id ? FontWeight.Bold : FontWeight.Regular)
+      .fontColor(this.selectedFolderId === id ? Color.White : $r('app.color.ink_secondary'))
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .borderRadius(16)
+      .backgroundColor(
+        this.selectedFolderId === id
+          ? $r('app.color.brand_primary')
+          : $r('app.color.surface_card')
+      )
+      .border({
+        width: this.selectedFolderId === id ? 0 : 0.6,
+        color: $r('app.color.border_subtle')
+      })
+      .onClick(() => {
+        this.selectedFolderId = id;
+        this.refreshList();
+      })
+  }
+
+  @Builder
+  private docMoreSheet() {
+    Column({ space: 10 }) {
+      Text(this.activeDoc !== null ? this.activeDoc.title : '文档操作')
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.ink_primary'))
+        .width('100%')
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .padding({ bottom: 4 })
+
+      this.sheetActionRow('✏️', '重命名文档', $r('app.color.ink_primary'), () => {
+        this.showMoreSheet = false;
+        if (this.activeDoc !== null) {
+          this.renameInput = this.activeDoc.title;
+          this.showRenameSheet = true;
+        }
+      })
+
+      this.sheetActionRow('⭐', this.activeDoc !== null && this.activeDoc.isStarred ? '取消星标收藏' : '设为星标收藏', $r('app.color.ink_primary'), async () => {
+        this.showMoreSheet = false;
+        if (this.activeDoc !== null) {
+          await DocumentRepository.getInstance().toggleStar(this.activeDoc.id);
+        }
+      })
+
+      Column({ space: 8 }) {
+        Text('移动到文件夹')
+          .fontSize(13)
+          .fontColor($r('app.color.ink_tertiary'))
+          .width('100%')
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(this.folders, (f: ScanFolder) => {
+              Text(f.name)
+                .fontSize(13)
+                .fontColor(
+                  this.activeDoc !== null && this.activeDoc.folderId === f.id
+                    ? Color.White
+                    : $r('app.color.ink_primary')
+                )
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .borderRadius(14)
+                .backgroundColor(
+                  this.activeDoc !== null && this.activeDoc.folderId === f.id
+                    ? $r('app.color.brand_primary')
+                    : $r('app.color.surface_input')
+                )
+                .onClick(async () => {
+                  this.showMoreSheet = false;
+                  if (this.activeDoc !== null) {
+                    await DocumentRepository.getInstance().moveDocumentToFolder(this.activeDoc.id, f.id);
+                    promptAction.showToast({ message: `已移动到「${f.name}」` });
+                  }
+                })
+            }, (f: ScanFolder) => f.id)
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+      }
+      .width('100%')
+      .padding(12)
+      .borderRadius(12)
+      .backgroundColor($r('app.color.surface_card'))
+
+      this.sheetActionRow('🗑️', '删除文档', $r('app.color.danger'), () => {
+        this.showMoreSheet = false;
+        if (this.activeDoc !== null) {
+          // 破坏性操作需二次确认（HarmonyOS 设计规范：危险操作确认）
+          this.confirmDelete(this.activeDoc);
+        }
+      })
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 12, bottom: 28 })
+  }
+
+  @Builder
+  private sheetActionRow(icon: string, label: string, color: ResourceColor, onTap: () => void) {
+    Row({ space: 12 }) {
+      Text(icon).fontSize(18)
+      Text(label)
+        .fontSize(15)
+        .fontColor(color)
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 14, right: 14 })
+    .borderRadius(12)
+    .backgroundColor($r('app.color.surface_card'))
+    .onClick(() => {
+      onTap();
+    })
+  }
+
+  @Builder
+  private renameSheet() {
+    Column({ space: 14 }) {
+      Text('重命名文档')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.ink_primary'))
+        .width('100%')
+
+      TextInput({ text: this.renameInput, placeholder: '请输入新的文档标题' })
+        .height(46)
+        .borderRadius(12)
+        .backgroundColor($r('app.color.surface_input'))
+        .onChange((val: string) => {
+          this.renameInput = val;
+        })
+
+      Row({ space: 12 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(44)
+          .fontColor($r('app.color.ink_primary'))
+          .backgroundColor($r('app.color.surface_card'))
+          .borderRadius(22)
+          .onClick(() => {
+            this.showRenameSheet = false;
+          })
+
+        Button('保存')
+          .layoutWeight(1)
+          .height(44)
+          .fontColor(Color.White)
+          .backgroundColor($r('app.color.brand_primary'))
+          .borderRadius(22)
+          .onClick(async () => {
+            if (this.activeDoc !== null && this.renameInput.trim().length > 0) {
+              await DocumentRepository.getInstance().renameDocument(this.activeDoc.id, this.renameInput);
+              promptAction.showToast({ message: '已更新标题' });
+            }
+            this.showRenameSheet = false;
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 12, bottom: 28 })
+  }
+
+  @Builder
+  private newFolderSheet() {
+    Column({ space: 14 }) {
+      Text('新建文件夹')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.ink_primary'))
+        .width('100%')
+
+      TextInput({ text: this.newFolderInput, placeholder: '例如：报销单、学习资料' })
+        .height(46)
+        .borderRadius(12)
+        .backgroundColor($r('app.color.surface_input'))
+        .onChange((val: string) => {
+          this.newFolderInput = val;
+        })
+
+      Row({ space: 12 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(44)
+          .fontColor($r('app.color.ink_primary'))
+          .backgroundColor($r('app.color.surface_card'))
+          .borderRadius(22)
+          .onClick(() => {
+            this.showNewFolderSheet = false;
+          })
+
+        Button('创建')
+          .layoutWeight(1)
+          .height(44)
+          .fontColor(Color.White)
+          .backgroundColor($r('app.color.brand_primary'))
+          .borderRadius(22)
+          .onClick(async () => {
+            if (this.newFolderInput.trim().length > 0) {
+              await DocumentRepository.getInstance().addFolder(this.newFolderInput);
+              this.newFolderInput = '';
+              promptAction.showToast({ message: '文件夹已创建' });
+            }
+            this.showNewFolderSheet = false;
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 12, bottom: 28 })
+  }
+
+  build() {
+    Column() {
+      // Header bar
+      Row() {
+        Column({ space: 2 }) {
+          Text('智扫扫描')
+            .fontSize(24)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink_primary'))
+          Text(`共 ${DocumentRepository.getInstance().getDocumentCount()} 份文档 · ${DocumentRepository.getInstance().getTotalPageCount()} 页`)
+            .fontSize(12)
+            .fontColor($r('app.color.ink_tertiary'))
+        }
+        .alignItems(HorizontalAlign.Start)
+
+        Blank()
+
+        Row({ space: 8 }) {
+          // 图标按钮热区 ≥ 40vp，并提供无障碍朗读文本（HarmonyOS 无障碍设计规范）
+          Row() {
+            Text(this.layoutMode === ViewLayoutMode.GRID ? '☰' : '⊞')
+              .fontSize(18)
+              .fontColor($r('app.color.ink_primary'))
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(12)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor($r('app.color.surface_card'))
+          .accessibilityText(this.layoutMode === ViewLayoutMode.GRID ? '切换为列表视图' : '切换为网格视图')
+          .onClick(() => {
+            this.toggleLayout();
+          })
+
+          Row() {
+            Text('⇅')
+              .fontSize(18)
+              .fontColor($r('app.color.ink_primary'))
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(12)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor($r('app.color.surface_card'))
+          .accessibilityText('切换排序方式')
+          .onClick(() => {
+            this.cycleSort();
+          })
+
+          Row() {
+            SymbolGlyph($r('sys.symbol.picture'))
+              .fontSize(18)
+              .fontColor([$r('app.color.brand_primary')])
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(12)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor($r('app.color.brand_primary_soft'))
+          .accessibilityText('从相册导入')
+          .onClick(() => {
+            this.importQuick();
+          })
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: Math.max(12, this.topInsetVp + 8), bottom: 10 })
+
+      // Search box (searches title & OCR extracted text!)
+      Row() {
+        Search({ value: this.keyword, placeholder: '搜索文档标题或 OCR 正文内容' })
+          .width('100%')
+          .height(40)
+          .backgroundColor($r('app.color.surface_card'))
+          .borderRadius(20)
+          .onChange((val: string) => {
+            this.keyword = val;
+            this.scheduleSearch();
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 10 })
+
+      // Folder filter strip
+      Scroll() {
+        Row({ space: 8 }) {
+          this.folderChip(FolderId.ALL, '全部')
+          this.folderChip('starred', '★ 收藏')
+          ForEach(this.folders, (f: ScanFolder) => {
+            this.folderChip(f.id, f.name)
+          }, (f: ScanFolder) => f.id)
+
+          Text('+ 新建')
+            .fontSize(13)
+            .fontColor($r('app.color.brand_primary'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(16)
+            .backgroundColor($r('app.color.brand_primary_soft'))
+            .onClick(() => {
+              this.newFolderInput = '';
+              this.showNewFolderSheet = true;
+            })
+        }
+        .padding({ left: 16, right: 16, bottom: 10 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+
+      // Document list / grid
+      if (this.docCount === 0) {
+        Scroll() {
+          EmptyStateView({
+            icon: this.keyword.length > 0 ? '🔍' : '📄',
+            title: this.keyword.length > 0 ? '未找到匹配文档' : '还没有扫描记录',
+            subtitle: this.keyword.length > 0
+              ? '换个关键词试试，或清除筛选查看全部文档'
+              : '支持 AI 边缘识别、透视矫正、6 种高清滤镜、离线 OCR 与 PDF 导出',
+            actionLabel: this.keyword.length > 0 ? '清除搜索' : '开始扫描',
+            onAction: () => {
+              if (this.keyword.length > 0) {
+                this.keyword = '';
+                this.refreshList();
+              } else {
+                this.onRequestScan();
+              }
+            }
+          })
+        }
+        .layoutWeight(1)
+        .width('100%')
+      } else if (this.layoutMode === ViewLayoutMode.GRID) {
+        Grid() {
+          LazyForEach(this.dataSource, (item: DocumentCardItem) => {
+            GridItem() {
+              DocumentCard({
+                docId: item.id,
+                title: item.title,
+                coverUri: item.coverUri,
+                pageCount: item.pageCount,
+                hasOcr: item.hasOcr,
+                isStarred: item.isStarred,
+                updatedAt: item.updatedAt,
+                folderName: item.folderName,
+                layoutMode: ViewLayoutMode.GRID,
+                onOpen: this.handleOpen,
+                onToggleStar: this.handleToggleStar,
+                onMore: this.handleMore
+              })
+                .reuseId('doc_grid')
+            }
+          }, (item: DocumentCardItem) => `${item.id}_${item.updatedAt}_${item.isStarred}_${item.pageCount}`)
+        }
+        .cachedCount(4)
+        .columnsTemplate(this.getGridColumns())
+        .columnsGap(12)
+        .rowsGap(12)
+        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+        .layoutWeight(1)
+        .width('100%')
+        .scrollBar(BarState.Off)
+      } else {
+        List({ space: 10 }) {
+          LazyForEach(this.dataSource, (item: DocumentCardItem) => {
+            ListItem() {
+              DocumentCard({
+                docId: item.id,
+                title: item.title,
+                coverUri: item.coverUri,
+                pageCount: item.pageCount,
+                hasOcr: item.hasOcr,
+                isStarred: item.isStarred,
+                updatedAt: item.updatedAt,
+                folderName: item.folderName,
+                layoutMode: ViewLayoutMode.LIST,
+                onOpen: this.handleOpen,
+                onToggleStar: this.handleToggleStar,
+                onMore: this.handleMore
+              })
+                .reuseId('doc_list')
+            }
+          }, (item: DocumentCardItem) => `${item.id}_${item.updatedAt}_${item.isStarred}_${item.pageCount}`)
+        }
+        .cachedCount(6)
+        .layoutWeight(1)
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+        .scrollBar(BarState.Off)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.surface_page'))
+    .bindSheet($$this.showMoreSheet, this.docMoreSheet(), {
+      detents: [SheetSize.FIT_CONTENT],
+      dragBar: true,
+      backgroundColor: $r('app.color.surface_page')
+    })
+    .bindSheet($$this.showRenameSheet, this.renameSheet(), {
+      detents: [SheetSize.FIT_CONTENT],
+      dragBar: true,
+      backgroundColor: $r('app.color.surface_page')
+    })
+    .bindSheet($$this.showNewFolderSheet, this.newFolderSheet(), {
+      detents: [SheetSize.FIT_CONTENT],
+      dragBar: true,
+      backgroundColor: $r('app.color.surface_page')
+    })
+  }
+}

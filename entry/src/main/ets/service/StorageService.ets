@@ -1,0 +1,203 @@
+import { common } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { AppConstants } from '../common/Constants';
+import { Logger } from '../common/Logger';
+
+/**
+ * Manages sandbox directories and file operations using @kit.CoreFileKit fileIo.
+ */
+export class StorageService {
+  private static filesDir: string = '';
+
+  public static init(context: common.UIAbilityContext): void {
+    StorageService.filesDir = context.filesDir;
+    StorageService.ensureDir(StorageService.getScansDir());
+    StorageService.ensureDir(StorageService.getExportsDir());
+  }
+
+  public static getScansDir(): string {
+    return `${StorageService.filesDir}/${AppConstants.SCANS_DIR}`;
+  }
+
+  public static getExportsDir(): string {
+    return `${StorageService.filesDir}/${AppConstants.EXPORTS_DIR}`;
+  }
+
+  public static ensureDir(dirPath: string): void {
+    try {
+      if (!fileIo.accessSync(dirPath)) {
+        fileIo.mkdirSync(dirPath, true);
+      }
+    } catch (err) {
+      Logger.warn('StorageService', `ensureDir failed for ${dirPath}: ${JSON.stringify(err)}`);
+    }
+  }
+
+  public static buildScanFilePath(fileName: string): string {
+    StorageService.ensureDir(StorageService.getScansDir());
+    return `${StorageService.getScansDir()}/${fileName}`;
+  }
+
+  public static buildExportFilePath(fileName: string): string {
+    StorageService.ensureDir(StorageService.getExportsDir());
+    return `${StorageService.getExportsDir()}/${fileName}`;
+  }
+
+  /**
+   * Copies a user-picked URI (gallery/DocumentScanner output) into the app sandbox.
+   */
+  public static copyUriToSandbox(sourceUri: string, targetFileName: string): string {
+    const targetPath: string = StorageService.buildScanFilePath(targetFileName);
+    let srcFile: fileIo.File | null = null;
+    let dstFile: fileIo.File | null = null;
+    try {
+      srcFile = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
+      dstFile = fileIo.openSync(
+        targetPath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+      );
+      fileIo.copyFileSync(srcFile.fd, dstFile.fd);
+      return targetPath;
+    } catch (err) {
+      Logger.error('StorageService', `copyUriToSandbox failed: ${JSON.stringify(err)}`);
+      throw new Error(`无法导入文件: ${sourceUri}`);
+    } finally {
+      if (srcFile !== null) {
+        try {
+          fileIo.closeSync(srcFile);
+        } catch (e) {
+          Logger.warn('StorageService', `close src failed: ${JSON.stringify(e)}`);
+        }
+      }
+      if (dstFile !== null) {
+        try {
+          fileIo.closeSync(dstFile);
+        } catch (e) {
+          Logger.warn('StorageService', `close dst failed: ${JSON.stringify(e)}`);
+        }
+      }
+    }
+  }
+
+  public static readFileBytes(filePath: string): Uint8Array {
+    let file: fileIo.File | null = null;
+    try {
+      const stat: fileIo.Stat = fileIo.statSync(filePath);
+      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+      file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
+      fileIo.readSync(file.fd, buffer);
+      return new Uint8Array(buffer);
+    } finally {
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file);
+        } catch (e) {
+          Logger.warn('StorageService', `close readFileBytes failed: ${JSON.stringify(e)}`);
+        }
+      }
+    }
+  }
+
+  public static writeBytes(filePath: string, data: Uint8Array): void {
+    let file: fileIo.File | null = null;
+    try {
+      file = fileIo.openSync(
+        filePath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+      );
+      const copyBuf: ArrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+      fileIo.writeSync(file.fd, copyBuf);
+    } finally {
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file);
+        } catch (e) {
+          Logger.warn('StorageService', `close writeBytes failed: ${JSON.stringify(e)}`);
+        }
+      }
+    }
+  }
+
+  public static writeText(filePath: string, content: string): void {
+    let file: fileIo.File | null = null;
+    try {
+      file = fileIo.openSync(
+        filePath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+      );
+      fileIo.writeSync(file.fd, content);
+    } finally {
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file);
+        } catch (e) {
+          Logger.warn('StorageService', `close writeText failed: ${JSON.stringify(e)}`);
+        }
+      }
+    }
+  }
+
+  public static getFileSize(filePath: string): number {
+    try {
+      if (filePath.length > 0 && fileIo.accessSync(filePath)) {
+        return fileIo.statSync(filePath).size;
+      }
+    } catch (err) {
+      Logger.warn('StorageService', `getFileSize failed: ${JSON.stringify(err)}`);
+    }
+    return 0;
+  }
+
+  public static deleteFileSafe(filePath: string): void {
+    try {
+      if (filePath.length > 0 && fileIo.accessSync(filePath)) {
+        fileIo.unlinkSync(filePath);
+      }
+    } catch (err) {
+      Logger.warn('StorageService', `deleteFileSafe failed: ${JSON.stringify(err)}`);
+    }
+  }
+
+  public static getDirTotalBytes(dirPath: string): number {
+    let total: number = 0;
+    try {
+      if (!fileIo.accessSync(dirPath)) {
+        return 0;
+      }
+      const names: string[] = fileIo.listFileSync(dirPath);
+      for (let i = 0; i < names.length; i++) {
+        const full: string = `${dirPath}/${names[i]}`;
+        try {
+          const stat: fileIo.Stat = fileIo.statSync(full);
+          if (stat.isFile()) {
+            total += stat.size;
+          }
+        } catch (e) {
+          Logger.warn('StorageService', `stat entry failed: ${JSON.stringify(e)}`);
+        }
+      }
+    } catch (err) {
+      Logger.warn('StorageService', `getDirTotalBytes failed: ${JSON.stringify(err)}`);
+    }
+    return total;
+  }
+
+  public static clearExportsCache(): number {
+    let freed: number = 0;
+    const dirPath: string = StorageService.getExportsDir();
+    try {
+      if (!fileIo.accessSync(dirPath)) {
+        return 0;
+      }
+      const names: string[] = fileIo.listFileSync(dirPath);
+      for (let i = 0; i < names.length; i++) {
+        const full: string = `${dirPath}/${names[i]}`;
+        freed += StorageService.getFileSize(full);
+        StorageService.deleteFileSafe(full);
+      }
+    } catch (err) {
+      Logger.warn('StorageService', `clearExportsCache failed: ${JSON.stringify(err)}`);
+    }
+    return freed;
+  }
+}

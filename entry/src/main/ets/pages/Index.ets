@@ -1,0 +1,374 @@
+import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
+import { RouteName, StorageKey } from '../common/Constants';
+import { Logger } from '../common/Logger';
+import {
+  CropEnhanceRouteParam,
+  DocumentDetailRouteParam,
+  OcrResultRouteParam,
+  PdfPreviewRouteParam,
+  ScanLaunchMode,
+  SmartScanRouteParam,
+  defaultScanTitle
+} from '../model/ScanModels';
+import { DocumentRepository } from '../service/DocumentRepository';
+import { ExportShareService } from '../service/ExportShareService';
+import { DocumentsHomePage } from './DocumentsHomePage';
+import { ToolboxPage } from './ToolboxPage';
+import { SettingsPage } from './SettingsPage';
+import { SmartScanPage } from './SmartScanPage';
+import { CropEnhancePage } from './CropEnhancePage';
+import { DocumentDetailPage } from './DocumentDetailPage';
+import { OcrResultPage } from './OcrResultPage';
+import { IdCardScanPage } from './IdCardScanPage';
+import { PdfPreviewPage } from './PdfPreviewPage';
+import { PrivacyPolicyPage } from './PrivacyPolicyPage';
+import { PrivacyAgreementDialog } from '../components/PrivacyAgreementDialog';
+
+@Entry
+@Component
+struct Index {
+  @Provide('pageStack') pageStack: NavPathStack = new NavPathStack();
+  @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @State currentTab: number = 0;
+  @State ready: boolean = false;
+  @State showQuickScanSheet: boolean = false;
+  @State privacyPending: boolean = false;
+
+  private privacyDialog: CustomDialogController = new CustomDialogController({
+    builder: PrivacyAgreementDialog({
+      onAgree: () => {
+        this.onPrivacyAgreed();
+      },
+      onDisagree: () => {
+        this.onPrivacyDisagreed();
+      }
+    }),
+    autoCancel: false,
+    customStyle: true,
+    alignment: DialogAlignment.Center,
+    // 拦截侧滑/返回键关闭，用户必须明确选择"同意"或"不同意"
+    onWillDismiss: (action: DismissDialogAction) => {
+      Logger.info('Index', `privacy dialog dismiss intercepted, reason=${action.reason}`);
+    }
+  });
+
+  aboutToAppear(): void {
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    DocumentRepository.getInstance().isPrivacyAgreed(context)
+      .then((agreed: boolean) => {
+        if (agreed) {
+          this.initRepository();
+        } else {
+          this.privacyPending = true;
+          this.privacyDialog.open();
+        }
+      })
+      .catch((err: Error) => {
+        Logger.error('Index', `read privacy state failed: ${err.message}`);
+        this.privacyPending = true;
+        this.privacyDialog.open();
+      });
+  }
+
+  /** 用户同意隐私政策后才初始化数据层（同意前不做任何数据处理）。 */
+  private initRepository(): void {
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    DocumentRepository.getInstance().init(context)
+      .then(() => {
+        this.ready = true;
+      })
+      .catch((err: Error) => {
+        Logger.error('Index', `Repository init failed: ${err.message}`);
+        this.ready = true;
+      });
+  }
+
+  private onPrivacyAgreed(): void {
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    this.privacyPending = false;
+    DocumentRepository.getInstance().setPrivacyAgreed(context, true)
+      .catch((err: Error) => {
+        Logger.warn('Index', `persist privacy agreement failed: ${err.message}`);
+      });
+    this.initRepository();
+  }
+
+  /** 不同意：说明影响，由用户主动选择退出或重新查看，不强制退出、不反复弹窗。 */
+  private onPrivacyDisagreed(): void {
+    AlertDialog.show({
+      title: '温馨提示',
+      message: '智扫扫描需要您同意《隐私政策》后才能提供扫描服务。所有图片与识别文字仅在本机处理，不会上传至任何服务器。',
+      autoCancel: false,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '退出应用',
+        action: () => {
+          const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+          context.terminateSelf().catch((err: Error) => {
+            Logger.warn('Index', `terminateSelf failed: ${err.message}`);
+          });
+        }
+      },
+      secondaryButton: {
+        value: '再次查看',
+        action: () => {
+          this.privacyDialog.open();
+        }
+      }
+    });
+  }
+
+  private openAiScanner(mode: ScanLaunchMode): void {
+    this.showQuickScanSheet = false;
+    const param: SmartScanRouteParam = {
+      mode: mode,
+      targetDocId: ''
+    };
+    this.pageStack.pushPathByName(RouteName.SMART_SCAN, param);
+  }
+
+  private async importFromGallery(): Promise<void> {
+    this.showQuickScanSheet = false;
+    try {
+      const paths: string[] = await ExportShareService.pickImagesFromGallery();
+      if (paths.length === 0) {
+        return;
+      }
+      const param: CropEnhanceRouteParam = {
+        imagePaths: paths,
+        targetDocId: '',
+        editingPageId: '',
+        suggestedTitle: defaultScanTitle('相册导入')
+      };
+      this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
+    } catch (err) {
+      Logger.warn('Index', `importFromGallery failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '未选择图片或导入失败' });
+    }
+  }
+
+  @Builder
+  private pageMap(name: string, param: Object) {
+    if (name === RouteName.SMART_SCAN) {
+      SmartScanPage({ routeParam: param as SmartScanRouteParam })
+    } else if (name === RouteName.CROP_ENHANCE) {
+      CropEnhancePage({ routeParam: param as CropEnhanceRouteParam })
+    } else if (name === RouteName.DOCUMENT_DETAIL) {
+      DocumentDetailPage({ routeParam: param as DocumentDetailRouteParam })
+    } else if (name === RouteName.OCR_RESULT) {
+      OcrResultPage({ routeParam: param as OcrResultRouteParam })
+    } else if (name === RouteName.ID_CARD_SCAN) {
+      IdCardScanPage()
+    } else if (name === RouteName.PDF_PREVIEW) {
+      PdfPreviewPage({ routeParam: param as PdfPreviewRouteParam })
+    } else if (name === RouteName.PRIVACY_POLICY) {
+      PrivacyPolicyPage()
+    }
+  }
+
+  @Builder
+  private quickScanSheetBuilder() {
+    Column({ space: 12 }) {
+      Text('选择扫描方式')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.ink_primary'))
+        .width('100%')
+        .padding({ top: 4 })
+
+      this.quickActionItem($r('sys.symbol.camera'), '智能拍文档', '调用系统 AI 边缘检测、自动拍与去畸变', $r('app.color.brand_primary'), () => {
+        this.openAiScanner(ScanLaunchMode.DOCUMENT);
+      })
+      this.quickActionItem($r('sys.symbol.picture'), '从相册导入并矫正', '支持批量选择图片、手动四点透视裁剪与滤镜增强', $r('app.color.brand_accent'), () => {
+        this.importFromGallery();
+      })
+      this.quickActionItem($r('sys.symbol.person_crop_circle_fill'), '证件正反面合成', '身份证/驾驶证 1:1 比例拼版至 A4 并支持防盗水印', $r('app.color.badge_id'), () => {
+        this.showQuickScanSheet = false;
+        this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
+      })
+      this.quickActionItem($r('sys.symbol.doc_plaintext'), '智能提取表格', '识别纸质表格并直接导出 Excel（Vision Kit）', $r('app.color.badge_sheet'), () => {
+        this.openAiScanner(ScanLaunchMode.SHEET);
+      })
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
+  }
+
+  @Builder
+  private quickActionItem(
+    icon: Resource,
+    title: string,
+    desc: string,
+    accent: ResourceColor,
+    onTap: () => void
+  ) {
+    Row({ space: 14 }) {
+      Column() {
+        SymbolGlyph(icon)
+          .fontSize(22)
+          .fontColor([accent])
+      }
+      .width(46)
+      .height(46)
+      .borderRadius(12)
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor($r('app.color.surface_input'))
+
+      Column({ space: 3 }) {
+        Text(title)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink_primary'))
+        Text(desc)
+          .fontSize(12)
+          .fontColor($r('app.color.ink_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(18)
+        .fontColor([accent])
+    }
+    .width('100%')
+    .padding(12)
+    .accessibilityText(`${title}，${desc}`)
+    .borderRadius(14)
+    .backgroundColor($r('app.color.surface_card'))
+    .border({ width: 0.6, color: $r('app.color.border_subtle') })
+    .onClick(() => {
+      onTap();
+    })
+  }
+
+  @Builder
+  private bottomNavBar() {
+    Row() {
+      this.tabItem(0, $r('sys.symbol.folder_fill'), $r('app.string.tab_docs'))
+      this.tabItem(1, $r('sys.symbol.square_fill_grid_2x2'), $r('app.string.tab_tools'))
+
+      // Center elevated Scan button
+      Column() {
+        Row() {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(26)
+            .fontColor([Color.White])
+        }
+        .width(56)
+        .height(56)
+        .borderRadius(28)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor($r('app.color.brand_primary'))
+        .shadow({ radius: 14, color: $r('app.color.scan_fab_shadow'), offsetX: 0, offsetY: 6 })
+        .offset({ y: -14 })
+        .accessibilityText('新建扫描')
+        .onClick(() => {
+          this.showQuickScanSheet = true;
+        })
+      }
+      .width(72)
+      .alignItems(HorizontalAlign.Center)
+
+      this.tabItem(2, $r('sys.symbol.gearshape'), $r('app.string.tab_settings'))
+      Column() {
+        SymbolGlyph($r('sys.symbol.camera'))
+          .fontSize(20)
+          .fontColor([$r('app.color.brand_primary')])
+        Text($r('app.string.tab_quick_scan'))
+          .fontSize(11)
+          .fontColor($r('app.color.brand_primary'))
+          .margin({ top: 2 })
+      }
+      .layoutWeight(1)
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .accessibilityText('快速扫描文档')
+      .onClick(() => {
+        this.openAiScanner(ScanLaunchMode.DOCUMENT);
+      })
+    }
+    .width('100%')
+    .height(60 + this.bottomInsetVp)
+    .padding({ bottom: this.bottomInsetVp })
+    .backgroundColor($r('app.color.surface_elevated'))
+    .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
+  }
+
+  @Builder
+  private tabItem(index: number, icon: Resource, label: Resource) {
+    Column({ space: 2 }) {
+      SymbolGlyph(icon)
+        .fontSize(20)
+        .fontColor([this.currentTab === index ? $r('app.color.brand_primary') : $r('app.color.ink_secondary')])
+      Text(label)
+        .fontSize(11)
+        .fontWeight(this.currentTab === index ? FontWeight.Bold : FontWeight.Regular)
+        .fontColor(this.currentTab === index ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
+    }
+    .layoutWeight(1)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .accessibilityText(label)
+    .onClick(() => {
+      this.currentTab = index;
+    })
+  }
+
+  build() {
+    Navigation(this.pageStack) {
+      Column() {
+        if (!this.ready) {
+          Column({ space: 12 }) {
+            LoadingProgress()
+              .width(36)
+              .height(36)
+              .color($r('app.color.brand_primary'))
+            Text(this.privacyPending ? '' : '正在初始化智扫扫描...')
+              .fontSize(13)
+              .fontColor($r('app.color.ink_secondary'))
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+        } else {
+          Stack({ alignContent: Alignment.Bottom }) {
+            Column() {
+              if (this.currentTab === 0) {
+                DocumentsHomePage({
+                  onRequestScan: () => {
+                    this.showQuickScanSheet = true;
+                  }
+                })
+              } else if (this.currentTab === 1) {
+                ToolboxPage()
+              } else {
+                SettingsPage()
+              }
+            }
+            .width('100%')
+            .height('100%')
+            .padding({ bottom: 60 + this.bottomInsetVp })
+
+            this.bottomNavBar()
+          }
+          .layoutWeight(1)
+          .width('100%')
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('app.color.surface_page'))
+      .bindSheet($$this.showQuickScanSheet, this.quickScanSheetBuilder(), {
+        detents: [SheetSize.FIT_CONTENT],
+        dragBar: true,
+        backgroundColor: $r('app.color.surface_page')
+      })
+    }
+    .hideTitleBar(true)
+    .mode(NavigationMode.Stack)
+    .navDestination(this.pageMap)
+  }
+}

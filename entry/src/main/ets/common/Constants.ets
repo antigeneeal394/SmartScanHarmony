@@ -1,0 +1,47 @@
+export class StorageKey {
+  public static readonly TOP_INSET_VP: string = 'topInsetVp';
+  public static readonly BOTTOM_INSET_VP: string = 'bottomInsetVp';
+  public static readonly WINDOW_WIDTH_VP: string = 'windowWidthVp';
+  public static readonly DOCS_VERSION: string = 'docsVersion';
+  public static readonly SETTINGS_VERSION: string = 'settingsVersion';
+}
+
+export class RouteName {
+  public static readonly SMART_SCAN: string = 'SmartScanPage';
+  public static readonly CROP_ENHANCE: string = 'CropEnhancePage';
+  public static readonly DOCUMENT_DETAIL: string = 'DocumentDetailPage';
+  public static readonly OCR_RESULT: string = 'OcrResultPage';
+  public static readonly ID_CARD_SCAN: string = 'IdCardScanPage';
+  public static readonly PDF_PREVIEW: string = 'PdfPreviewPage';
+  public static readonly PRIVACY_POLICY: string = 'PrivacyPolicyPage';
+}
+
+export class FolderId {
+  public static readonly ALL: string = 'all';
+  public static readonly DEFAULT: string = 'default';
+  public static readonly CONTRACTS: string = 'contracts';
+  public static readonly INVOICES: string = 'invoices';
+  public static readonly ID_CARDS: string = 'id_cards';
+  public static readonly NOTES: string = 'notes';
+}
+
+export class AppConstants {
+  public static readonly PREFS_NAME: string = 'smartscan_store_v1';
+  public static readonly PREF_KEY_DOCUMENTS: string = 'documents_json';
+  public static readonly PREF_KEY_FOLDERS: string = 'folders_json';
+  public static readonly PREF_KEY_SETTINGS: string = 'settings_json';
+  public static readonly PREF_KEY_PRIVACY_VERSION: string = 'privacy_agreed_version';
+  /** 隐私政策版本号：政策内容更新时 +1，已同意旧版本的用户会被重新询问。 */
+  public static readonly PRIVACY_POLICY_VERSION: number = 1;
+  public static readonly MAX_PROCESSING_SIDE: number = 1800;
+  public static readonly THUMBNAIL_MAX_SIDE: number = 480;
+  public static readonly DEFAULT_JPEG_QUALITY: number = 88;
+  public static readonly A4_WIDTH_PT: number = 595.28;
+  public static readonly A4_HEIGHT_PT: number = 841.89;
+  public static readonly LETTER_WIDTH_PT: number = 612.0;
+  public static readonly LETTER_HEIGHT_PT: number = 792.0;
+  public static readonly SCANS_DIR: string = 'scans';
+  public static readonly EXPORTS_DIR: string = 'exports';
+  public static readonly WIDE_BREAKPOINT_VP: number = 600;
+  public static readonly MAX_BATCH_IMPORT: number = 12;
+}

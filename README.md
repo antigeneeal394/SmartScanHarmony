@@ -1,0 +1,106 @@
+# 智扫扫描（SmartScan）— HarmonyOS 5.0+ 原生文档扫描应用
+
+面向 **HarmonyOS 5.0+（API 12）** Stage 模型开发的类「全能扫描王」原生 ArkTS + ArkUI 应用，融合华为 **Vision Kit**、**Core Vision Kit**、**Image Kit**、**Share Kit** 与零依赖纯 ArkTS 算法引擎（透视矫正、自适应二值化、去阴影、PDF 1.4 生成）。
+
+## 核心功能
+
+1. **AI 智能文档扫描（`Vision Kit DocumentScanner`）**
+   - 自动边缘检测、自动抓拍与手动拍摄切换、多页连拍（最多 20 页）
+   - 支持 **纸质文档** 与 **表格转 Excel** 双模式
+   - 支持旋转、删除、重拍以及一键输出 JPG / PDF / Excel
+2. **相册导入与手动四点透视矫正（离线纯 ArkTS 引擎）**
+   - 通过 `photoAccessHelper.PhotoViewPicker` 零权限批量导入图片
+   - 内置 `EdgeDetector`（亮度纸张检测 + Sobel 梯度回退）自动吸附四角
+   - 交互式 `CropOverlayView` 画布支持手指拖拽四角顶点（含三分线参考网格）
+   - 内置 `ImageProcessor`：精确 **8×8 高斯消元单应性透视变换** + **双线性插值** + 90° 旋转
+3. **6 种扫描增强滤镜**
+   - **增强锐化（Magic Color）**：背景归一化 + 彩印/印章饱和度强化 + 3×3 轻度锐化
+   - **黑白文档**：Bradley-Roth 积分图自适应局部阈值，强阴影下依然保持文字锐利
+   - **去阴影**：积分图光照背景场估计与除法矫正
+   - **灰度模式**、**省墨打印**、**原图**
+4. **端侧离线 OCR 文字识别（`Core Vision Kit textRecognition`）**
+   - 端侧离线识别简体中文、繁体中文、英文、日文、韩文（支持朝向检测）
+   - 自动段落重组排版、字符/段落/汉字统计
+   - 智能提取 **手机号、邮箱、网址、日期** 并支持一键点击复制
+   - OCR 文本自动关联到文档，首页搜索框支持 **标题 + OCR 正文全文检索**
+   - 支持导出 `.txt` 文件（`DocumentViewPicker`）与系统分享（`Share Kit`）
+5. **证件正反面 1:1 A4 拼版合成**
+   - 按 ISO/IEC 7810 标准物理比例（`85.6 × 54 mm` 居中排版至 `210 × 297 mm` A4）
+   - 支持防盗用浅色斜纹水印保护与滤镜切换，直接归档至「证件资料」文件夹
+6. **多页文档管理与 PDF 1.4 导出**
+   - 文件夹分类（新建/切换/移动）、星标收藏、排序（最近修改/创建时间/名称/页数）、网格/列表双视图
+   - 多页预览（`Swiper`）、缩略图条、调整页序（前移/后移）、加页、重裁剪、删页
+   - **多文档合并**：将多份扫描件按勾选顺序拼接为一份新文档并导出 PDF
+   - 内置零依赖 **`PdfGenerator`（PDF 1.4）**：直接无损嵌入 JPEG `/DCTDecode` 数据流，自动识别 JPEG 宽高与色彩空间，支持 A4 / Letter / 自适应原图、横竖向自动匹配、页码、ASCII 水印与 UTF-16BE 中文标题元数据——**不依赖大陆专属 PDFKit，全球真机及模拟器均可离线导出**
+7. **深浅色模式 & 响应式断点**
+   - 完整的 `base` 与 `dark` 资源表，跟随系统浅色/深色主题
+   - 沉浸式状态栏/导航条安全区适配，手机双列 / 折叠屏三列 / 平板四列自适应网格
+
+## 项目结构
+
+```text
+SmartScanHarmony/
+├── AppScope/                          # 应用级配置与分层图标
+├── build-profile.json5                # HarmonyOS 5.0.0(12) 构建配置
+├── hvigor/hvigor-config.json5         # hvigor 5.0.0 配置
+├── entry/
+│   └── src/main/
+│       ├── module.json5               # Stage 模块配置（零敏感权限，权限最小化）
+│       ├── resources/                 # base/dark 色板、zh_CN/en_US 字符串、隐私政策文案、启动图标
+│       └── ets/
+│           ├── entryability/          # EntryAbility（沉浸式安全区 & 断点监听）
+│           ├── entrybackupability/    # 备份恢复扩展
+│           ├── common/                # Constants / Logger
+│           ├── model/                 # ScanModels（严格 ArkTS 类型与枚举）
+│           ├── core/                  # 纯 ArkTS 算法引擎（可独立单测）
+│           │   ├── EdgeDetector.ets
+│           │   ├── ImageProcessor.ets
+│           │   ├── PdfGenerator.ets
+│           │   ├── IdCardComposer.ets
+│           │   └── OcrFormatter.ets
+│           ├── service/               # HarmonyOS 5.0+ 系统 Kit 封装层
+│           │   ├── StorageService.ets
+│           │   ├── ImageIOService.ets
+│           │   ├── OcrService.ets
+│           │   ├── ExportShareService.ets
+│           │   ├── ConcurrentTasks.ets    # TaskPool @Concurrent 并发任务（像素运算/PDF/目录统计）
+│           │   ├── DocumentStore.ets      # relationalStore(RDB) 持久层
+│           │   └── DocumentRepository.ets
+│           ├── components/            # DocumentCard(@Reusable) / PrivacyAgreementDialog / CropOverlayView / FilterStrip / EmptyStateView
+│           └── pages/                 # Navigation + NavPathStack 全部页面
+├── entry/src/test/LocalUnit.test.ets  # DevEco Studio Hypium 单元测试用例
+└── tests/run_core_tests.mjs           # Linux/Node 端核心算法严格 TS 编译与单测脚本
+```
+
+## 在 DevEco Studio 中打开与运行
+
+1. 安装 **DevEco Studio 5.0.0 Release 及以上版本**（配套 HarmonyOS 5.0+ SDK，API 12+）。
+2. 选择 **Open** → 打开 `SmartScanHarmony/` 目录。
+3. 等待 hvigor 自动同步工程配置。
+4. 进入 **File → Project Structure → Signing Configs**，勾选自动签名（Auto-sign）并连接 HarmonyOS 5.0+ 真机（或模拟器）。
+   - 注意：`Vision Kit DocumentScanner` 与 `Core Vision Kit textRecognition` 的完整 AI 模型需在 HarmonyOS 5.0+ 真机上运行；相册导入、四点透视矫正、6 种滤镜、证件 A4 合成、PDF 导出与文档管理在真机及模拟器上均可直接运行。
+5. 点击 **Run 'entry'** 部署启动。
+
+## 在命令行验证核心算法引擎
+
+当前 Linux 环境无 DevEco Studio GUI，已提供基于严格 TypeScript（`strict: true`）的独立测试脚本验证全部纯 ArkTS 核心算法：
+
+```bash
+node tests/run_core_tests.mjs
+```
+
+## 关键 HarmonyOS 5.0 API 兼容性说明
+
+- `compatibleSdkVersion`: `"5.0.0(12)"`、`targetSdkVersion`: `"5.0.0(12)"`、`runtimeOS`: `"HarmonyOS"`。
+- 仅使用 API 12+ 稳定接口（如 `Navigation` + `NavPathStack`、`bindSheet`、`packToData`、`PhotoViewPicker`、`DocumentViewPicker(context)`、`pasteboard.createData`、`systemShare.SharedData`），未调用废弃的 `@ohos.router` 或高于 API 12 的实验接口（如 API 18 `getHostContext` 或 API 26 `DocumentScannerController`）。
+
+## 依据华为开发规范的优化（v1.1）
+
+- **隐私合规**：首次启动隐私政策弹窗（同意前不初始化数据层）、设置页可随时查看政策 / 撤回同意 / 清除全部数据；移除未使用的 `CAMERA` 权限（系统文档扫描控件与 Picker 无需授权）。
+- **性能**：逐像素运算、证件拼版、PDF 读写与目录统计迁移至 `TaskPool`；首页长列表改为 `LazyForEach + @Reusable + cachedCount`；图片按显示尺寸 `sourceSize` 解码；搜索输入防抖。
+- **数据**：文档/文件夹由单个 Preferences JSON 串迁移到 `relationalStore`（按行增量写入，自动迁移旧数据），Preferences 仅保存设置与隐私同意状态；备份配置纳入数据库目录。
+- **状态管理**：仓库对外返回快照，修复详情页"同一引用赋值不刷新"问题；编辑器草稿不再使用 `@State` 数组；裁剪编辑返回拦截二次确认。
+- **UX / 无障碍**：底部导航、快捷入口、卡片操作改用 HarmonyOS Symbol；图标热区 ≥ 40vp；补充 `accessibilityText`；删除操作二次确认；硬编码颜色改为 base/dark 资源；新增 `zh_CN` / `en_US` 资源目录。
+- **工程**：日志改用 `hilog`（domain + `%{public}s`）；混淆白名单补齐持久化字段；Code Linter 启用 `@security` 与组件复用相关性能规则。
+
+详细审查报告见项目根目录 [`code_review_report.md`](./code_review_report.md)。

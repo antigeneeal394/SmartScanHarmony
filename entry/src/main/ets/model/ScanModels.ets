@@ -1,0 +1,256 @@
+export enum ScanFilterType {
+  ORIGINAL = 'original',
+  ENHANCED = 'enhanced',
+  BLACK_WHITE = 'black_white',
+  GRAYSCALE = 'grayscale',
+  DE_SHADOW = 'de_shadow',
+  INK_SAVER = 'ink_saver'
+}
+
+export enum PdfPageSize {
+  A4 = 'A4',
+  LETTER = 'Letter',
+  FIT_IMAGE = 'FitImage'
+}
+
+export enum ScanLaunchMode {
+  DOCUMENT = 'document',
+  SHEET = 'sheet'
+}
+
+export enum SortMode {
+  UPDATED_DESC = 'updated_desc',
+  CREATED_DESC = 'created_desc',
+  TITLE_ASC = 'title_asc',
+  PAGE_COUNT_DESC = 'page_count_desc'
+}
+
+export enum ViewLayoutMode {
+  GRID = 'grid',
+  LIST = 'list'
+}
+
+export interface Point2D {
+  x: number; // Normalized [0, 1] in image space
+  y: number; // Normalized [0, 1] in image space
+}
+
+export interface QuadCorners {
+  topLeft: Point2D;
+  topRight: Point2D;
+  bottomRight: Point2D;
+  bottomLeft: Point2D;
+}
+
+export interface ScanPage {
+  id: string;
+  originalPath: string;
+  processedPath: string;
+  width: number;
+  height: number;
+  rotation: number; // 0, 90, 180, 270
+  filter: ScanFilterType;
+  corners: QuadCorners;
+  ocrText: string;
+  createdAt: number;
+}
+
+export interface ScanDocument {
+  id: string;
+  title: string;
+  folderId: string;
+  createdAt: number;
+  updatedAt: number;
+  pages: ScanPage[];
+  isStarred: boolean;
+  tags: string[];
+  pdfPath: string;
+}
+
+export interface ScanFolder {
+  id: string;
+  name: string;
+  colorHex: string;
+}
+
+export interface AppSettings {
+  defaultFilter: ScanFilterType;
+  pageSize: PdfPageSize;
+  autoCrop: boolean;
+  jpegQuality: number;
+  watermarkText: string;
+  includePageNumbers: boolean;
+  autoSaveOcr: boolean;
+  viewMode: ViewLayoutMode;
+}
+
+/** 列表卡片视图模型：仅包含基础类型，供 @Reusable DocumentCard 使用。 */
+export interface DocumentCardItem {
+  id: string;
+  title: string;
+  coverUri: string;
+  pageCount: number;
+  hasOcr: boolean;
+  isStarred: boolean;
+  updatedAt: number;
+  folderName: string;
+}
+
+export interface FilterPresetMeta {
+  id: ScanFilterType;
+  label: string;
+  shortDesc: string;
+}
+
+export interface SmartScanRouteParam {
+  mode: ScanLaunchMode;
+  targetDocId: string;
+}
+
+export interface CropEnhanceRouteParam {
+  imagePaths: string[];
+  targetDocId: string;
+  editingPageId: string;
+  suggestedTitle: string;
+}
+
+export interface DocumentDetailRouteParam {
+  docId: string;
+}
+
+export interface OcrResultRouteParam {
+  docId: string;
+  pageId: string;
+  imagePath: string;
+}
+
+export interface PdfPreviewRouteParam {
+  docId: string;
+  pdfPath: string;
+  title: string;
+  pageCount: number;
+  fileSizeBytes: number;
+}
+
+export function createDefaultCorners(): QuadCorners {
+  return {
+    topLeft: { x: 0.0, y: 0.0 },
+    topRight: { x: 1.0, y: 0.0 },
+    bottomRight: { x: 1.0, y: 1.0 },
+    bottomLeft: { x: 0.0, y: 1.0 }
+  };
+}
+
+export function cloneCorners(src: QuadCorners): QuadCorners {
+  return {
+    topLeft: { x: src.topLeft.x, y: src.topLeft.y },
+    topRight: { x: src.topRight.x, y: src.topRight.y },
+    bottomRight: { x: src.bottomRight.x, y: src.bottomRight.y },
+    bottomLeft: { x: src.bottomLeft.x, y: src.bottomLeft.y }
+  };
+}
+
+export function clonePage(src: ScanPage): ScanPage {
+  return {
+    id: src.id,
+    originalPath: src.originalPath,
+    processedPath: src.processedPath,
+    width: src.width,
+    height: src.height,
+    rotation: src.rotation,
+    filter: src.filter,
+    corners: cloneCorners(src.corners),
+    ocrText: src.ocrText,
+    createdAt: src.createdAt
+  };
+}
+
+/**
+ * 生成文档快照（深拷贝）。
+ * 状态管理规范：V1 的 @State 对"同一引用"的重新赋值不会触发刷新，且 UI 层直接修改仓库内部对象
+ * 会造成数据源与视图不一致。仓库对外一律返回快照，保证单向数据流。
+ */
+export function cloneDocument(src: ScanDocument): ScanDocument {
+  const pages: ScanPage[] = [];
+  for (let i = 0; i < src.pages.length; i++) {
+    pages.push(clonePage(src.pages[i]));
+  }
+  return {
+    id: src.id,
+    title: src.title,
+    folderId: src.folderId,
+    createdAt: src.createdAt,
+    updatedAt: src.updatedAt,
+    pages: pages,
+    isStarred: src.isStarred,
+    tags: src.tags.slice(),
+    pdfPath: src.pdfPath
+  };
+}
+
+export function createDefaultSettings(): AppSettings {
+  return {
+    defaultFilter: ScanFilterType.ENHANCED,
+    pageSize: PdfPageSize.A4,
+    autoCrop: true,
+    jpegQuality: 88,
+    watermarkText: '',
+    includePageNumbers: true,
+    autoSaveOcr: true,
+    viewMode: ViewLayoutMode.GRID
+  };
+}
+
+export const FILTER_PRESETS: FilterPresetMeta[] = [
+  { id: ScanFilterType.ENHANCED, label: '增强锐化', shortDesc: '提亮底色并强化文字' },
+  { id: ScanFilterType.BLACK_WHITE, label: '黑白文档', shortDesc: '高对比二值化扫描' },
+  { id: ScanFilterType.DE_SHADOW, label: '去阴影', shortDesc: '消除折痕与光照阴影' },
+  { id: ScanFilterType.GRAYSCALE, label: '灰度', shortDesc: '柔和灰阶层次保留' },
+  { id: ScanFilterType.INK_SAVER, label: '省墨打印', shortDesc: '纯白背景降低墨耗' },
+  { id: ScanFilterType.ORIGINAL, label: '原图', shortDesc: '保留拍摄原始色彩' }
+];
+
+export function getFilterLabel(filter: ScanFilterType): string {
+  for (let i = 0; i < FILTER_PRESETS.length; i++) {
+    if (FILTER_PRESETS[i].id === filter) {
+      return FILTER_PRESETS[i].label;
+    }
+  }
+  return '原图';
+}
+
+export function generateId(prefix: string): string {
+  const rand: number = Math.floor(Math.random() * 1000000);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatDateTime(ts: number): string {
+  const d: Date = new Date(ts);
+  const y: number = d.getFullYear();
+  const m: string = (d.getMonth() + 1).toString().padStart(2, '0');
+  const day: string = d.getDate().toString().padStart(2, '0');
+  const hh: string = d.getHours().toString().padStart(2, '0');
+  const mm: string = d.getMinutes().toString().padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}`;
+}
+
+export function defaultScanTitle(prefix: string = '扫描文档'): string {
+  const d: Date = new Date();
+  const y: number = d.getFullYear();
+  const m: string = (d.getMonth() + 1).toString().padStart(2, '0');
+  const day: string = d.getDate().toString().padStart(2, '0');
+  const hh: string = d.getHours().toString().padStart(2, '0');
+  const mm: string = d.getMinutes().toString().padStart(2, '0');
+  const ss: string = d.getSeconds().toString().padStart(2, '0');
+  return `${prefix}_${y}${m}${day}_${hh}${mm}${ss}`;
+}

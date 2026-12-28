@@ -1,0 +1,14 @@
+{
+  "float": [
+    { "name": "page_padding", "value": "16vp" },
+    { "name": "card_radius", "value": "16vp" },
+    { "name": "card_radius_sm", "value": "12vp" },
+    { "name": "button_radius", "value": "24vp" },
+    { "name": "section_gap", "value": "16vp" },
+    { "name": "item_gap", "value": "10vp" },
+    { "name": "font_title_lg", "value": "24fp" },
+    { "name": "font_title", "value": "18fp" },
+    { "name": "font_body", "value": "15fp" },
+    { "name": "font_caption", "value": "12fp" }
+  ]
+}

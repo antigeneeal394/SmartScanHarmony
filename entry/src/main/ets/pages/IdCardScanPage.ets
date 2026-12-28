@@ -1,0 +1,284 @@
+import { fileUri } from '@kit.CoreFileKit';
+import { promptAction } from '@kit.ArkUI';
+import { FolderId, RouteName, StorageKey } from '../common/Constants';
+import { Logger } from '../common/Logger';
+import {
+  DocumentDetailRouteParam,
+  ScanFilterType,
+  ScanPage,
+  createDefaultCorners,
+  defaultScanTitle,
+  generateId
+} from '../model/ScanModels';
+import { DocumentRepository } from '../service/DocumentRepository';
+import { ExportShareService } from '../service/ExportShareService';
+import { ImageIOService } from '../service/ImageIOService';
+
+/**
+ * Composes front and back ID card photos onto a 1:1 physical-scale A4 sheet
+ * (85.6mm x 54mm on 210mm x 297mm) with optional diagonal anti-misuse watermark hatching.
+ */
+@Component
+export struct IdCardScanPage {
+  @Consume('pageStack') pageStack: NavPathStack;
+  @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
+  @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+
+  @State frontPath: string = '';
+  @State backPath: string = '';
+  @State selectedFilter: ScanFilterType = ScanFilterType.ENHANCED;
+  @State addWatermarkLines: boolean = true;
+  @State isGenerating: boolean = false;
+
+  private async pickSide(isFront: boolean): Promise<void> {
+    try {
+      const paths: string[] = await ExportShareService.pickImagesFromGallery(1);
+      if (paths.length === 0) {
+        return;
+      }
+      if (isFront) {
+        this.frontPath = paths[0];
+      } else {
+        this.backPath = paths[0];
+      }
+    } catch (err) {
+      Logger.warn('IdCardScanPage', `operation cancelled/failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '未选择图片' });
+    }
+  }
+
+  private toDisplayUri(path: string): string {
+    if (path.length === 0) {
+      return '';
+    }
+    return path.startsWith('file://') ? path : fileUri.getUriFromPath(path);
+  }
+
+  private async composeAndSave(): Promise<void> {
+    if (this.frontPath.length === 0 && this.backPath.length === 0) {
+      promptAction.showToast({ message: '请至少导入证件正面或反面照片' });
+      return;
+    }
+    if (this.isGenerating) {
+      return;
+    }
+    this.isGenerating = true;
+    try {
+      const out = await ImageIOService.composeIdCardSheet(
+        this.frontPath,
+        this.backPath,
+        this.addWatermarkLines,
+        this.selectedFilter
+      );
+      const page: ScanPage = {
+        id: generateId('pg'),
+        originalPath: out.processedPath,
+        processedPath: out.processedPath,
+        width: out.width,
+        height: out.height,
+        rotation: 0,
+        filter: this.selectedFilter,
+        corners: createDefaultCorners(),
+        ocrText: '',
+        createdAt: Date.now()
+      };
+      const created = await DocumentRepository.getInstance().createDocument(
+        defaultScanTitle('证件复印件'),
+        [page],
+        FolderId.ID_CARDS
+      );
+      promptAction.showToast({ message: 'A4 证件复印件已生成' });
+      const param: DocumentDetailRouteParam = { docId: created.id };
+      this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+    } catch (err) {
+      Logger.error('IdCardScanPage', `composeAndSave failed: ${JSON.stringify(err)}`);
+      promptAction.showToast({ message: '合成失败，请重试' });
+    } finally {
+      this.isGenerating = false;
+    }
+  }
+
+  @Builder
+  private cardSlot(title: string, hint: string, path: string, onTap: () => void) {
+    Column({ space: 8 }) {
+      Row() {
+        Text(title)
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink_primary'))
+        Blank()
+        Text(path.length > 0 ? '点击更换' : '相册导入')
+          .fontSize(12)
+          .fontColor($r('app.color.brand_primary'))
+      }
+      .width('100%')
+
+      Stack({ alignContent: Alignment.Center }) {
+        if (path.length > 0) {
+          Image(this.toDisplayUri(path))
+            .width('100%')
+            .height('100%')
+            .borderRadius(12)
+            .objectFit(ImageFit.Cover)
+        } else {
+          Column({ space: 6 }) {
+            Text('🪪').fontSize(34)
+            Text(hint)
+              .fontSize(13)
+              .fontColor($r('app.color.ink_secondary'))
+          }
+        }
+      }
+      .width('100%')
+      .aspectRatio(1.585) // Authentic ISO/IEC 7810 ID-1 card ratio (85.6 / 54)
+      .borderRadius(12)
+      .backgroundColor($r('app.color.surface_input'))
+      .border({
+        width: 1.2,
+        style: path.length > 0 ? BorderStyle.Solid : BorderStyle.Dashed,
+        color: path.length > 0 ? $r('app.color.brand_primary') : $r('app.color.border_subtle')
+      })
+      .onClick(() => {
+        onTap();
+      })
+    }
+    .width('100%')
+    .padding(14)
+    .borderRadius(16)
+    .backgroundColor($r('app.color.surface_card'))
+    .border({ width: 0.6, color: $r('app.color.border_subtle') })
+  }
+
+  @Builder
+  private filterChip(filter: ScanFilterType, label: string) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.selectedFilter === filter ? FontWeight.Bold : FontWeight.Regular)
+      .fontColor(this.selectedFilter === filter ? Color.White : $r('app.color.ink_secondary'))
+      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+      .borderRadius(16)
+      .backgroundColor(
+        this.selectedFilter === filter
+          ? $r('app.color.brand_primary')
+          : $r('app.color.surface_input')
+      )
+      .onClick(() => {
+        this.selectedFilter = filter;
+      })
+  }
+
+  build() {
+    NavDestination() {
+      Column() {
+        Row({ space: 8 }) {
+          Text('‹')
+            .fontSize(28)
+            .fontColor($r('app.color.ink_primary'))
+            .width(36)
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              this.pageStack.pop();
+            })
+
+          Text('证件正反面合成')
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink_primary'))
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 8, right: 14, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .backgroundColor($r('app.color.surface_card'))
+        .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
+
+        Scroll() {
+          Column({ space: 14 }) {
+            Text('将自动按身份证 1:1 真实物理尺寸（85.6 × 54 mm）排版至 A4 白纸，可直接打印或导出 PDF。')
+              .fontSize(12)
+              .fontColor($r('app.color.ink_secondary'))
+              .lineHeight(18)
+              .width('100%')
+
+            this.cardSlot('正面（人像面）', '点击选择证件正面照片', this.frontPath, () => {
+              this.pickSide(true);
+            })
+
+            this.cardSlot('反面（国徽面）', '点击选择证件反面照片', this.backPath, () => {
+              this.pickSide(false);
+            })
+
+            // Filter & security hatch controls
+            Column({ space: 12 }) {
+              Text('复印效果')
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .fontColor($r('app.color.ink_primary'))
+                .width('100%')
+
+              Row({ space: 8 }) {
+                this.filterChip(ScanFilterType.ORIGINAL, '原图')
+                this.filterChip(ScanFilterType.ENHANCED, '增强')
+                this.filterChip(ScanFilterType.BLACK_WHITE, '黑白')
+                this.filterChip(ScanFilterType.GRAYSCALE, '灰度')
+              }
+              .width('100%')
+
+              Divider().color($r('app.color.border_subtle'))
+
+              Row() {
+                Column({ space: 2 }) {
+                  Text('防盗用斜纹保护')
+                    .fontSize(14)
+                    .fontColor($r('app.color.ink_primary'))
+                  Text('在证件区域叠加浅色防伪斜线，降低被冒用风险')
+                    .fontSize(12)
+                    .fontColor($r('app.color.ink_tertiary'))
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Toggle({ type: ToggleType.Switch, isOn: this.addWatermarkLines })
+                  .selectedColor($r('app.color.brand_primary'))
+                  .onChange((isOn: boolean) => {
+                    this.addWatermarkLines = isOn;
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(14)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.surface_card'))
+            .border({ width: 0.6, color: $r('app.color.border_subtle') })
+          }
+          .padding(16)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .scrollBar(BarState.Off)
+
+        Row() {
+          Button(this.isGenerating ? '正在合成 A4 复印件...' : '合成 A4 复印件并保存')
+            .width('100%')
+            .height(48)
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.brand_primary'))
+            .borderRadius(24)
+            .onClick(() => {
+              this.composeAndSave();
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: Math.max(14, this.bottomInsetVp + 8) })
+        .backgroundColor($r('app.color.surface_elevated'))
+        .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('app.color.surface_page'))
+    }
+    .hideTitleBar(true)
+  }
+}

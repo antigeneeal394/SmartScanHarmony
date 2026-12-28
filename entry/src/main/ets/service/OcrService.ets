@@ -1,0 +1,105 @@
+import { textRecognition } from '@kit.CoreVisionKit';
+import { image } from '@kit.ImageKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { Logger } from '../common/Logger';
+import { OcrFormatter } from '../core/OcrFormatter';
+import { ImageIOService } from './ImageIOService';
+
+export interface OcrRecognizeOutput {
+  success: boolean;
+  rawText: string;
+  formattedText: string;
+  blockCount: number;
+  errorMessage: string;
+}
+
+/**
+ * Offline on-device OCR service backed by HarmonyOS 5.0+ @kit.CoreVisionKit textRecognition.
+ * Supports Simplified/Traditional Chinese, English, Japanese, and Korean.
+ */
+export class OcrService {
+  private static initialized: boolean = false;
+
+  public static async ensureInit(): Promise<boolean> {
+    if (OcrService.initialized) {
+      return true;
+    }
+    try {
+      const ready: boolean = await textRecognition.init();
+      OcrService.initialized = ready;
+      return ready;
+    } catch (err) {
+      const be: BusinessError = err as BusinessError;
+      Logger.warn('OcrService', `textRecognition.init failed: code=${be.code}, msg=${be.message}`);
+      return false;
+    }
+  }
+
+  public static async recognizeImageFile(filePath: string): Promise<OcrRecognizeOutput> {
+    let pixelMap: image.PixelMap | null = null;
+    try {
+      const ready: boolean = await OcrService.ensureInit();
+      if (!ready) {
+        return {
+          success: false,
+          rawText: '',
+          formattedText: '',
+          blockCount: 0,
+          errorMessage: '当前设备暂不支持离线 OCR 模型（请在搭载 HarmonyOS 5.0+ 的真机上体验）'
+        };
+      }
+
+      pixelMap = await ImageIOService.decodeToPixelMap(filePath, 1600);
+      const visionInfo: textRecognition.VisionInfo = {
+        pixelMap: pixelMap
+      };
+      const config: textRecognition.TextRecognitionConfiguration = {
+        isDirectionDetectionSupported: true
+      };
+
+      const result: textRecognition.TextRecognitionResult =
+        await textRecognition.recognizeText(visionInfo, config);
+      const rawText: string = result.value ? result.value : '';
+      const formattedText: string = OcrFormatter.cleanAndFormat(rawText);
+      const blockCount: number = result.blocks ? result.blocks.length : 0;
+
+      return {
+        success: true,
+        rawText: rawText,
+        formattedText: formattedText,
+        blockCount: blockCount,
+        errorMessage: ''
+      };
+    } catch (err) {
+      const be: BusinessError = err as BusinessError;
+      Logger.error('OcrService', `recognizeImageFile error: code=${be.code}, msg=${be.message}`);
+      return {
+        success: false,
+        rawText: '',
+        formattedText: '',
+        blockCount: 0,
+        errorMessage: `文字识别失败（错误码 ${be.code}）：${be.message || '请确认图片清晰并重试'}`
+      };
+    } finally {
+      if (pixelMap !== null) {
+        try {
+          await pixelMap.release();
+        } catch (e) {
+          Logger.warn('OcrService', `pixelMap release failed: ${JSON.stringify(e)}`);
+        }
+      }
+    }
+  }
+
+  public static releaseEngine(): void {
+    if (!OcrService.initialized) {
+      return;
+    }
+    try {
+      textRecognition.release();
+      OcrService.initialized = false;
+    } catch (err) {
+      Logger.warn('OcrService', `releaseEngine failed: ${JSON.stringify(err)}`);
+    }
+  }
+}

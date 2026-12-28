@@ -1,0 +1,148 @@
+export interface OcrStats {
+  charCount: number;
+  lineCount: number;
+  nonSpaceCharCount: number;
+  cjkCount: number;
+}
+
+export interface ExtractedEntities {
+  phones: string[];
+  emails: string[];
+  urls: string[];
+  dates: string[];
+}
+
+/**
+ * Cleans and structures raw OCR text extracted by @kit.CoreVisionKit textRecognition.
+ */
+export class OcrFormatter {
+  public static cleanAndFormat(rawText: string): string {
+    if (!rawText || rawText.trim().length === 0) {
+      return '';
+    }
+    const normalized: string = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const rawLines: string[] = normalized.split('\n');
+    const merged: string[] = [];
+    let buffer: string = '';
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const line: string = rawLines[i].trim();
+      if (line.length === 0) {
+        if (buffer.length > 0) {
+          merged.push(buffer);
+          buffer = '';
+        }
+        continue;
+      }
+
+      if (buffer.length === 0) {
+        buffer = line;
+        continue;
+      }
+
+      // Preserve line breaks after sentence terminators or bullet prefixes.
+      const prevEndedSentence: boolean = /[。！？.!?;；:：]$/.test(buffer);
+      const currIsBullet: boolean = /^([•\-*·]|(\d+[.、)）]))/.test(line);
+      if (prevEndedSentence || currIsBullet) {
+        merged.push(buffer);
+        buffer = line;
+      } else {
+        const lastChar: string = buffer.charAt(buffer.length - 1);
+        const firstChar: string = line.charAt(0);
+        const joinNoSpace: boolean = OcrFormatter.isCjk(lastChar) || OcrFormatter.isCjk(firstChar);
+        buffer = joinNoSpace ? `${buffer}${line}` : `${buffer} ${line}`;
+      }
+    }
+
+    if (buffer.length > 0) {
+      merged.push(buffer);
+    }
+    return merged.join('\n\n');
+  }
+
+  public static computeStats(text: string): OcrStats {
+    if (!text) {
+      return { charCount: 0, lineCount: 0, nonSpaceCharCount: 0, cjkCount: 0 };
+    }
+    const lines: string[] = text.split('\n').filter((line: string): boolean => line.trim().length > 0);
+    let nonSpace: number = 0;
+    let cjk: number = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch: string = text.charAt(i);
+      if (!/\s/.test(ch)) {
+        nonSpace++;
+      }
+      if (OcrFormatter.isCjk(ch)) {
+        cjk++;
+      }
+    }
+    return {
+      charCount: text.length,
+      lineCount: lines.length,
+      nonSpaceCharCount: nonSpace,
+      cjkCount: cjk
+    };
+  }
+
+  public static extractEntities(text: string): ExtractedEntities {
+    const phones: string[] = OcrFormatter.uniqueMatches(
+      text,
+      /(?:\+?86[\-\s]?)?1[3-9]\d{9}|\b\d{3,4}-\d{7,8}\b/g
+    );
+    const emails: string[] = OcrFormatter.uniqueMatches(
+      text,
+      /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g
+    );
+    const urls: string[] = OcrFormatter.uniqueMatches(
+      text,
+      /https?:\/\/[^\s，。；、）)]+/g
+    );
+    const dates: string[] = OcrFormatter.uniqueMatches(
+      text,
+      /\b\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?\b/g
+    );
+    return { phones, emails, urls, dates };
+  }
+
+  public static toMarkdown(title: string, pagesOcr: string[]): string {
+    const parts: string[] = [`# ${title}`, ''];
+    for (let i = 0; i < pagesOcr.length; i++) {
+      parts.push(`## 第 ${i + 1} 页`);
+      parts.push('');
+      const body: string = pagesOcr[i].trim();
+      parts.push(body.length > 0 ? body : '（本页暂无识别文本）');
+      parts.push('');
+    }
+    return parts.join('\n');
+  }
+
+  private static uniqueMatches(text: string, regex: RegExp): string[] {
+    const seen: Set<string> = new Set<string>();
+    const results: string[] = [];
+    const matches: RegExpMatchArray | null = text.match(regex);
+    if (!matches) {
+      return results;
+    }
+    for (let i = 0; i < matches.length; i++) {
+      const val: string = matches[i].trim();
+      if (val.length > 0 && !seen.has(val)) {
+        seen.add(val);
+        results.push(val);
+      }
+    }
+    return results;
+  }
+
+  private static isCjk(ch: string): boolean {
+    if (ch.length === 0) {
+      return false;
+    }
+    const code: number = ch.charCodeAt(0);
+    return (
+      (code >= 0x4E00 && code <= 0x9FFF) ||
+      (code >= 0x3000 && code <= 0x303F) ||
+      (code >= 0xFF00 && code <= 0xFFEF) ||
+      (code >= 0x3040 && code <= 0x30FF)
+    );
+  }
+}
