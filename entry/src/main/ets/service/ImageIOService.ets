@@ -142,16 +142,16 @@ export class ImageIOService {
         quality: safeQuality
       };
       const data: ArrayBuffer = await packer.packToData(pixelMap, packOpts);
-      file = fileIo.openSync(
+      file = await fileIo.open(
         targetPath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
       );
-      fileIo.writeSync(file.fd, data);
+      await fileIo.write(file.fd, data);
       return targetPath;
     } finally {
       if (file !== null) {
         try {
-          fileIo.closeSync(file);
+          await fileIo.close(file);
         } catch (e) {
           Logger.warn('ImageIOService', `close jpeg failed: ${JSON.stringify(e)}`);
         }
@@ -174,7 +174,7 @@ export class ImageIOService {
   }
 
   /**
-   * 按指定长边上限与 JPEG 质量将原图重压缩为导出临时文件（用于 PDF 压缩档位）。
+   * 按指定长边上限与 JPEG 质量将原图重压缩为导出临时文件（用于 PDF 压缩档位，全异步不阻塞主线程）。
    */
   public static async recompressToJpegFile(
     sourcePath: string,
@@ -211,11 +211,11 @@ export class ImageIOService {
         format: 'image/jpeg',
         quality: safeQuality
       });
-      file = fileIo.openSync(
+      file = await fileIo.open(
         targetPath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
       );
-      fileIo.writeSync(file.fd, data);
+      await fileIo.write(file.fd, data);
       return {
         processedPath: targetPath,
         width: pmInfo.size.width,
@@ -224,7 +224,7 @@ export class ImageIOService {
     } finally {
       if (file !== null) {
         try {
-          fileIo.closeSync(file);
+          await fileIo.close(file);
         } catch (e) {
           Logger.warn('ImageIOService', `close recompressed jpeg failed: ${JSON.stringify(e)}`);
         }
@@ -255,6 +255,11 @@ export class ImageIOService {
 
   public static async detectDocumentCorners(filePath: string): Promise<QuadCorners> {
     const preview: RgbaImage = await ImageIOService.decodeToRgba(filePath, 420);
+    return await ImageIOService.detectCornersFromRgba(preview);
+  }
+
+  /** 直接对已解码的缩略 RGBA 执行边缘检测，避免同一张图重复磁盘解码。 */
+  public static async detectCornersFromRgba(preview: RgbaImage): Promise<QuadCorners> {
     const result: Object = await taskpool.execute(detectCornersTask, preview.data, preview.width, preview.height);
     return result as QuadCorners;
   }
@@ -295,6 +300,18 @@ export class ImageIOService {
     contrast: number = 0
   ): Promise<image.PixelMap> {
     const src: RgbaImage = await ImageIOService.decodeToRgba(originalPath, 760);
+    return await ImageIOService.renderFilterPreviewFromRgba(src, corners, rotation, filter, brightness, contrast);
+  }
+
+  /** 基于缓存的预览源 RGBA 直接切换滤镜/微调，跳过磁盘 I/O 与 JPEG 解码实现零卡顿切换。 */
+  public static async renderFilterPreviewFromRgba(
+    src: RgbaImage,
+    corners: QuadCorners,
+    rotation: number,
+    filter: ScanFilterType,
+    brightness: number = 0,
+    contrast: number = 0
+  ): Promise<image.PixelMap> {
     const filtered: RgbaImage = await ImageIOService.runPipeline(src, corners, rotation, filter, 760,
       brightness, contrast, taskpool.Priority.HIGH);
     return await ImageIOService.rgbaToPixelMap(filtered);

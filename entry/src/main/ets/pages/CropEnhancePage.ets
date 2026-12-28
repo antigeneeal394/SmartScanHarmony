@@ -3,6 +3,7 @@ import { image } from '@kit.ImageKit';
 import { promptAction } from '@kit.ArkUI';
 import { FolderId, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import {
   CropEnhanceRouteParam,
   DocumentDetailRouteParam,
@@ -14,6 +15,7 @@ import {
   defaultScanTitle,
   generateId
 } from '../model/ScanModels';
+import { RgbaImage } from '../core/ImageProcessor';
 import { DocumentRepository } from '../service/DocumentRepository';
 import { ImageIOService } from '../service/ImageIOService';
 import { CropOverlayView } from '../components/CropOverlayView';
@@ -53,6 +55,13 @@ export struct CropEnhancePage {
    */
   private drafts: DraftPageItem[] = [];
   private tuneTimer: number = -1;
+  private initTimer: number = -1;
+  private disposed: boolean = false;
+  /** 预览源图内存缓存：同一页切换 6 种滤镜和滑动微调时跳过磁盘 JPEG 解码，切换丝滑无卡顿。 */
+  private cachedPreviewPath: string = '';
+  private cachedPreviewSrc: RgbaImage | null = null;
+  /** 递增序号：快速连点滤镜时自动丢弃旧任务结果，杜绝画面回跳与 PixelMap 泄漏。 */
+  private previewSeq: number = 0;
   @State draftCount: number = 0;
   @State currentIndex: number = 0;
   /** 用户是否做过任何编辑（用于返回时的放弃确认）。 */
@@ -71,14 +80,28 @@ export struct CropEnhancePage {
   @State busyMessage: string = '';
 
   aboutToAppear(): void {
-    this.initDrafts();
+    this.disposed = false;
+    this.setupInitialDraftList();
+    // 延迟至页面推入动效首帧绘制后再启动边缘检测，确保推页过程 120fps 顺滑
+    this.initTimer = setTimeout(() => {
+      this.initTimer = -1;
+      this.detectInitialDrafts();
+    }, 80);
   }
 
   aboutToDisappear(): void {
+    this.disposed = true;
+    this.previewSeq++;
     if (this.tuneTimer !== -1) {
       clearTimeout(this.tuneTimer);
       this.tuneTimer = -1;
     }
+    if (this.initTimer !== -1) {
+      clearTimeout(this.initTimer);
+      this.initTimer = -1;
+    }
+    this.cachedPreviewSrc = null;
+    this.cachedPreviewPath = '';
     this.releasePreview();
   }
 
@@ -91,7 +114,7 @@ export struct CropEnhancePage {
     }
   }
 
-  private async initDrafts(): Promise<void> {
+  private setupInitialDraftList(): void {
     const repo = DocumentRepository.getInstance();
     const settings = repo.getSettings();
     const items: DraftPageItem[] = [];
@@ -141,24 +164,40 @@ export struct CropEnhancePage {
     this.draftCount = items.length;
     this.currentIndex = 0;
     this.syncActiveFromDraft(0);
+  }
 
-    // Measure natural size & auto-detect corners on initial import
+  private async detectInitialDrafts(): Promise<void> {
+    if (this.disposed || this.drafts.length === 0) {
+      return;
+    }
+    const autoCrop: boolean = DocumentRepository.getInstance().getSettings().autoCrop &&
+      this.routeParam.editingPageId.length === 0;
     this.isBusy = true;
-    this.busyMessage = '正在智能检测文档边缘...';
+    this.busyMessage = autoCrop ? '正在智能检测文档边缘...' : '正在读取图片尺寸...';
     for (let i = 0; i < this.drafts.length; i++) {
+      if (this.disposed) {
+        return;
+      }
       try {
-        const rgba = await ImageIOService.decodeToRgba(this.drafts[i].originalPath, 420);
-        this.drafts[i].naturalWidth = rgba.width;
-        this.drafts[i].naturalHeight = rgba.height;
-        if (settings.autoCrop && this.routeParam.editingPageId.length === 0) {
-          this.drafts[i].corners = await ImageIOService.detectDocumentCorners(this.drafts[i].originalPath);
+        if (autoCrop) {
+          // 仅解码一次缩略 RGBA，同时拿到尺寸并执行边缘检测，耗时减半
+          const rgba: RgbaImage = await ImageIOService.decodeToRgba(this.drafts[i].originalPath, 420);
+          this.drafts[i].naturalWidth = rgba.width;
+          this.drafts[i].naturalHeight = rgba.height;
+          this.drafts[i].corners = await ImageIOService.detectCornersFromRgba(rgba);
+        } else {
+          const dims: number[] = await ImageIOService.getImageDimensions(this.drafts[i].originalPath);
+          this.drafts[i].naturalWidth = dims[0];
+          this.drafts[i].naturalHeight = dims[1];
         }
       } catch (err) {
         Logger.warn('CropEnhancePage', `autoDetect failed: ${JSON.stringify(err)}`);
       }
     }
-    this.syncActiveFromDraft(this.currentIndex);
-    this.isBusy = false;
+    if (!this.disposed) {
+      this.syncActiveFromDraft(this.currentIndex);
+      this.isBusy = false;
+    }
   }
 
   private syncActiveFromDraft(idx: number): void {
@@ -200,7 +239,7 @@ export struct CropEnhancePage {
     this.tuneTimer = setTimeout(() => {
       this.tuneTimer = -1;
       this.refreshFilterPreview();
-    }, 180);
+    }, 120);
   }
 
   private async switchPage(nextIdx: number): Promise<void> {
@@ -235,35 +274,61 @@ export struct CropEnhancePage {
   }
 
   private async refreshFilterPreview(): Promise<void> {
-    if (this.drafts.length === 0) {
+    if (this.drafts.length === 0 || this.disposed) {
       return;
     }
     this.commitActiveToDraft();
-    this.isBusy = true;
-    this.busyMessage = '正在渲染滤镜效果...';
+    const mySeq: number = ++this.previewSeq;
+    const item = this.drafts[this.currentIndex];
+    const hasCache: boolean = this.cachedPreviewSrc !== null && this.cachedPreviewPath === item.originalPath;
+    // 命中内存源图缓存时不闪黑遮罩，滤镜与滑块切换如丝般跟手
+    if (!hasCache) {
+      this.isBusy = true;
+      this.busyMessage = '正在渲染滤镜效果...';
+    }
     try {
-      const item = this.drafts[this.currentIndex];
-      const nextPm: image.PixelMap = await ImageIOService.renderFilterPreview(
-        item.originalPath,
+      let src: RgbaImage | null = this.cachedPreviewSrc;
+      if (src === null || this.cachedPreviewPath !== item.originalPath) {
+        src = await ImageIOService.decodeToRgba(item.originalPath, 760);
+        if (this.disposed || mySeq !== this.previewSeq) {
+          return;
+        }
+        this.cachedPreviewSrc = src;
+        this.cachedPreviewPath = item.originalPath;
+      }
+      const nextPm: image.PixelMap = await ImageIOService.renderFilterPreviewFromRgba(
+        src,
         item.corners,
         item.rotation,
         item.filter,
         item.brightness,
         item.contrast
       );
+      if (this.disposed || mySeq !== this.previewSeq) {
+        nextPm.release().catch((e: Error) => {
+          Logger.warn('CropEnhancePage', `release stale preview failed: ${e.message}`);
+        });
+        return;
+      }
       this.releasePreview();
       this.previewPixelMap = nextPm;
     } catch (err) {
       Logger.error('CropEnhancePage', `renderFilterPreview failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '滤镜预览失败' });
+      if (!this.disposed && mySeq === this.previewSeq) {
+        promptAction.showToast({ message: '滤镜预览失败' });
+      }
     } finally {
-      this.isBusy = false;
+      if (!this.disposed && mySeq === this.previewSeq) {
+        this.isBusy = false;
+      }
     }
   }
 
   private async enterFilterStep(): Promise<void> {
     this.commitActiveToDraft();
-    this.stepMode = 1;
+    this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
+      this.stepMode = 1;
+    });
     await this.refreshFilterPreview();
   }
 
@@ -411,6 +476,7 @@ export struct CropEnhancePage {
             .fontColor($r('app.color.on_dark_primary'))
             .height(40)
             .padding({ left: 6, right: 10 })
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.handleBack();
             })
@@ -439,6 +505,7 @@ export struct CropEnhancePage {
               .fontColor($r('app.color.on_dark_primary'))
               .backgroundColor($r('app.color.brand_primary'))
               .borderRadius(17)
+              .clickEffect(AppMotion.CLICK_BTN)
               .onClick(() => {
                 this.enterFilterStep();
               })
@@ -450,6 +517,7 @@ export struct CropEnhancePage {
               .fontColor($r('app.color.on_dark_primary'))
               .backgroundColor($r('app.color.brand_primary'))
               .borderRadius(17)
+              .clickEffect(AppMotion.CLICK_BTN)
               .onClick(() => {
                 this.saveAndFinish();
               })
@@ -466,6 +534,9 @@ export struct CropEnhancePage {
               .width('100%')
               .height('100%')
               .objectFit(ImageFit.Contain)
+              .sourceSize({ width: 1280, height: 1600 })
+              .interpolation(ImageInterpolation.Medium)
+              .draggable(false)
             CropOverlayView({
               corners: $activeCorners,
               imageWidth: this.activeImgW,
@@ -478,6 +549,8 @@ export struct CropEnhancePage {
               .width('100%')
               .height('100%')
               .objectFit(ImageFit.Contain)
+              .interpolation(ImageInterpolation.Medium)
+              .draggable(false)
           }
 
           if (this.isBusy) {
@@ -490,6 +563,7 @@ export struct CropEnhancePage {
             .padding({ left: 22, right: 22, top: 18, bottom: 18 })
             .borderRadius(14)
             .backgroundColor($r('app.color.editor_busy_bg'))
+            .transition(AppMotion.panelTransition())
           }
         }
         .layoutWeight(1)
@@ -504,6 +578,8 @@ export struct CropEnhancePage {
               Text('‹ 上一页')
                 .fontSize(13)
                 .fontColor(this.currentIndex > 0 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .clickEffect(AppMotion.CLICK_BTN)
                 .onClick(() => {
                   this.switchPage(this.currentIndex - 1);
                 })
@@ -514,6 +590,8 @@ export struct CropEnhancePage {
               Text('下一页 ›')
                 .fontSize(13)
                 .fontColor(this.currentIndex < this.draftCount - 1 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .clickEffect(AppMotion.CLICK_BTN)
                 .onClick(() => {
                   this.switchPage(this.currentIndex + 1);
                 })
@@ -570,6 +648,7 @@ export struct CropEnhancePage {
                     .fontSize(12)
                     .fontColor($r('app.color.editor_accent'))
                     .padding({ left: 6, right: 4, top: 4, bottom: 4 })
+                    .clickEffect(AppMotion.CLICK_BTN)
                     .onClick(() => {
                       this.activeBrightness = 0;
                       this.activeContrast = 0;
@@ -580,6 +659,7 @@ export struct CropEnhancePage {
               }
               .width('100%')
               .padding({ left: 16, right: 16, top: 4 })
+              .transition(AppMotion.panelTransition())
             }
 
             FilterStrip({
@@ -592,14 +672,18 @@ export struct CropEnhancePage {
 
             Row() {
               this.toolIconAction($r('sys.symbol.ai_edit'), '返回裁剪', false, () => {
-                this.stepMode = 0;
+                this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
+                  this.stepMode = 0;
+                });
               })
               this.toolIconAction(
                 $r('sys.symbol.exposure'),
                 '微调',
                 this.showTunePanel || this.activeBrightness !== 0 || this.activeContrast !== 0,
                 () => {
-                  this.showTunePanel = !this.showTunePanel;
+                  this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
+                    this.showTunePanel = !this.showTunePanel;
+                  });
                 }
               )
               this.toolIconAction($r('sys.symbol.repeat'), '旋转90°', false, () => {
@@ -641,6 +725,7 @@ export struct CropEnhancePage {
     .constraintSize({ minHeight: 48 })
     .justifyContent(FlexAlign.Center)
     .padding({ top: 6, bottom: 6 })
+    .clickEffect(AppMotion.CLICK_BTN)
     .accessibilityText(label)
     .onClick(() => {
       onTap();

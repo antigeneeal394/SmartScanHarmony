@@ -13,6 +13,7 @@ import {
 import { DocumentRepository } from '../service/DocumentRepository';
 import { ExportShareService } from '../service/ExportShareService';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 
 /**
  * 效率工具箱（精简去重版）：
@@ -29,6 +30,7 @@ export struct ToolboxPage {
   @State showMergeSheet: boolean = false;
   @State allDocs: ScanDocument[] = [];
   @State selectedMergeIds: string[] = [];
+  private isPicking: boolean = false;
 
   private openAiScan(mode: ScanLaunchMode): void {
     const param: SmartScanRouteParam = { mode: mode, targetDocId: '' };
@@ -36,6 +38,10 @@ export struct ToolboxPage {
   }
 
   private async importAndCrop(): Promise<void> {
+    if (this.isPicking) {
+      return;
+    }
+    this.isPicking = true;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery();
       if (paths.length === 0) {
@@ -51,10 +57,16 @@ export struct ToolboxPage {
     } catch (err) {
       Logger.warn('ToolboxPage', `importAndCrop cancelled/failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片' });
+    } finally {
+      this.isPicking = false;
     }
   }
 
   private async importForOcr(): Promise<void> {
+    if (this.isPicking) {
+      return;
+    }
+    this.isPicking = true;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery(1);
       if (paths.length === 0) {
@@ -69,10 +81,16 @@ export struct ToolboxPage {
     } catch (err) {
       Logger.warn('ToolboxPage', `importForOcr cancelled/failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片' });
+    } finally {
+      this.isPicking = false;
     }
   }
 
   private async importForBookSplit(): Promise<void> {
+    if (this.isPicking) {
+      return;
+    }
+    this.isPicking = true;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery();
       if (paths.length === 0) {
@@ -86,6 +104,8 @@ export struct ToolboxPage {
     } catch (err) {
       Logger.warn('ToolboxPage', `importForBookSplit cancelled/failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片' });
+    } finally {
+      this.isPicking = false;
     }
   }
 
@@ -182,6 +202,7 @@ export struct ToolboxPage {
     .borderRadius(16)
     .backgroundColor($r('app.color.surface_card'))
     .border({ width: 0.6, color: $r('app.color.border_subtle') })
+    .clickEffect(AppMotion.CLICK_CARD)
     .accessibilityText(`${title}，${subtitle}`)
     .onClick(() => {
       onTap();
@@ -230,6 +251,7 @@ export struct ToolboxPage {
             .padding(12)
             .borderRadius(12)
             .backgroundColor($r('app.color.surface_card'))
+            .clickEffect(AppMotion.CLICK_CARD)
             .onClick(() => {
               this.toggleMergeId(doc.id);
             })
@@ -251,6 +273,7 @@ export struct ToolboxPage {
             : $r('app.color.ink_tertiary')
         )
         .borderRadius(23)
+        .clickEffect(AppMotion.CLICK_BTN)
         .onClick(() => {
           this.executeMerge();
         })
@@ -297,6 +320,7 @@ export struct ToolboxPage {
             .fontColor($r('app.color.brand_primary'))
             .backgroundColor(Color.White)
             .borderRadius(18)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.openAiScan(ScanLaunchMode.DOCUMENT);
             })

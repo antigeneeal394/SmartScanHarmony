@@ -79,7 +79,7 @@ export struct SmartScanPage {
       const repo: DocumentRepository = DocumentRepository.getInstance();
       const pages: ScanPage[] = [];
       for (let i = 0; i < uris.length; i++) {
-        const localPath: string = StorageService.copyUriToSandbox(uris[i], `${generateId('scan')}_${i}.jpg`);
+        const localPath: string = await StorageService.copyUriToSandboxAsync(uris[i], `${generateId('scan')}_${i}.jpg`);
         pages.push({
           id: generateId('pg'),
           originalPath: localPath,

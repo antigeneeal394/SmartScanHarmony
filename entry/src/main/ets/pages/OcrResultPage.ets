@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import { OcrResultRouteParam, defaultScanTitle } from '../model/ScanModels';
 import { ExtractedEntities, OcrFormatter, OcrStats } from '../core/OcrFormatter';
 import { OcrService } from '../service/OcrService';
@@ -25,24 +26,44 @@ export struct OcrResultPage {
   @State stats: OcrStats = { charCount: 0, lineCount: 0, nonSpaceCharCount: 0, cjkCount: 0 };
   @State entities: ExtractedEntities = { phones: [], emails: [], urls: [], dates: [] };
   @State suggestedTitle: string = '';
+  private initTimer: number = -1;
+  private disposed: boolean = false;
 
   aboutToAppear(): void {
-    this.loadExistingOrRun();
+    // 若已有缓存 OCR 文本直接立即可见；需首次推理时让出首帧确保推页转场满帧不掉帧
+    if (this.tryLoadCachedOcr()) {
+      return;
+    }
+    this.isRecognizing = true;
+    this.initTimer = setTimeout(() => {
+      this.initTimer = -1;
+      if (!this.disposed) {
+        this.runOcr(true);
+      }
+    }, 80);
   }
 
-  private async loadExistingOrRun(): Promise<void> {
+  aboutToDisappear(): void {
+    this.disposed = true;
+    if (this.initTimer !== -1) {
+      clearTimeout(this.initTimer);
+      this.initTimer = -1;
+    }
+  }
+
+  private tryLoadCachedOcr(): boolean {
     if (this.routeParam.docId.length > 0 && this.routeParam.pageId.length > 0) {
       const doc = DocumentRepository.getInstance().getDocumentById(this.routeParam.docId);
       if (doc !== null) {
         for (let i = 0; i < doc.pages.length; i++) {
           if (doc.pages[i].id === this.routeParam.pageId && doc.pages[i].ocrText.trim().length > 0) {
             this.applyText(doc.pages[i].ocrText);
-            return;
+            return true;
           }
         }
       }
     }
-    await this.runOcr();
+    return false;
   }
 
   private applyText(text: string): void {
@@ -60,13 +81,20 @@ export struct OcrResultPage {
     promptAction.showToast({ message: `文档已命名为「${this.suggestedTitle}」` });
   }
 
-  private async runOcr(): Promise<void> {
-    if (this.routeParam.imagePath.length === 0 || this.isRecognizing) {
+  private async runOcr(fromInit: boolean = false): Promise<void> {
+    if (this.routeParam.imagePath.length === 0) {
+      this.isRecognizing = false;
+      return;
+    }
+    if (this.isRecognizing && !fromInit) {
       return;
     }
     this.isRecognizing = true;
     this.errorMessage = '';
     const output = await OcrService.recognizeImageFile(this.routeParam.imagePath);
+    if (this.disposed) {
+      return;
+    }
     this.isRecognizing = false;
 
     if (!output.success) {
@@ -84,7 +112,9 @@ export struct OcrResultPage {
         this.routeParam.pageId,
         finalText
       );
-      promptAction.showToast({ message: '识别完成并已自动关联到文档' });
+      if (!this.disposed) {
+        promptAction.showToast({ message: '识别完成并已自动关联到文档' });
+      }
     }
   }
 
@@ -170,6 +200,7 @@ export struct OcrResultPage {
                 .padding({ left: 8, right: 8, top: 4, bottom: 4 })
                 .borderRadius(10)
                 .backgroundColor($r('app.color.brand_accent_soft'))
+                .clickEffect(AppMotion.CLICK_CHIP)
                 .onClick(() => {
                   this.copyText(val, `已复制：${val}`);
                 })
@@ -198,6 +229,7 @@ export struct OcrResultPage {
           .height(40)
           .borderRadius(20)
           .justifyContent(FlexAlign.Center)
+          .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('返回')
           .onClick(() => {
             this.pageStack.pop();
@@ -215,6 +247,7 @@ export struct OcrResultPage {
             .fontColor($r('app.color.brand_primary'))
             .backgroundColor($r('app.color.brand_primary_soft'))
             .borderRadius(16)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.runOcr();
             })
@@ -273,6 +306,7 @@ export struct OcrResultPage {
                   .fontColor(Color.White)
                   .backgroundColor($r('app.color.brand_primary'))
                   .borderRadius(15)
+                  .clickEffect(AppMotion.CLICK_BTN)
                   .onClick(() => {
                     this.applySuggestedTitle();
                   })
@@ -293,6 +327,7 @@ export struct OcrResultPage {
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.brand_primary'))
+                .clickEffect(AppMotion.CLICK_CHIP)
                 .onClick(() => {
                   this.applyText(OcrFormatter.cleanAndFormat(this.recognizedText));
                   promptAction.showToast({ message: '已重新整理段落' });
@@ -336,6 +371,7 @@ export struct OcrResultPage {
             .fontColor(Color.White)
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(22)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.copyText(this.recognizedText, '已复制全部文字');
             })
@@ -348,6 +384,7 @@ export struct OcrResultPage {
             .borderRadius(22)
             .padding({ left: 16, right: 16 })
             .border({ width: 0.6, color: $r('app.color.border_subtle') })
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.saveToDoc();
             })
@@ -360,6 +397,7 @@ export struct OcrResultPage {
             .borderRadius(22)
             .padding({ left: 14, right: 14 })
             .border({ width: 0.6, color: $r('app.color.border_subtle') })
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.exportTxtFile();
             })
@@ -371,6 +409,7 @@ export struct OcrResultPage {
             .backgroundColor($r('app.color.brand_accent_soft'))
             .borderRadius(22)
             .padding({ left: 14, right: 14 })
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.shareText();
             })

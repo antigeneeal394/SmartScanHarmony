@@ -1,3 +1,5 @@
+import { AppMotion } from '../common/Motion';
+
 @Component
 export struct EmptyStateView {
   @Prop icon: string = '📄';
@@ -40,6 +42,7 @@ export struct EmptyStateView {
           .borderRadius(21)
           .padding({ left: 26, right: 26 })
           .margin({ top: 6 })
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.onAction();
           })

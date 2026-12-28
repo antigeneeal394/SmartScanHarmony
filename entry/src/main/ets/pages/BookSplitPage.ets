@@ -2,6 +2,7 @@ import { fileUri } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
 import { FolderId, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import {
   BookSplitRouteParam,
   DocumentDetailRouteParam,
@@ -26,7 +27,7 @@ interface SpreadDraft {
  * 书页对开拆分页面（对标 vFlat / 布丁扫描 / 扫描全能王书籍模式）。
  *
  * - 支持单张或批量导入摊开书页照片；
- * - 自动检测书脊中缝，支持左右拖动竖线微调；
+ * - 自动检测书脊中缝，支持左右拖动竖线微调（activeSplitRatio 仅驱动 Canvas 绘制，不触发 ArkUI build 重绘）；
  * - 可选开启“去书脊阴影”与 6 种扫描滤镜，一键拆成连续左右单页并归档。
  */
 @Component
@@ -40,9 +41,12 @@ export struct BookSplitPage {
   };
 
   private spreads: SpreadDraft[] = [];
+  /** 非 @State：拖动中缝时仅重绘 Canvas，避免高频手势触发无意义的 ArkUI 视图 diff。 */
+  private activeSplitRatio: number = 0.5;
+  private initTimer: number = -1;
+  private disposed: boolean = false;
   @State spreadCount: number = 0;
   @State currentIdx: number = 0;
-  @State activeSplitRatio: number = 0.5;
   @State selectedFilter: ScanFilterType = ScanFilterType.DE_SHADOW;
   @State brightenSpine: boolean = true;
   @State isBusy: boolean = false;
@@ -55,40 +59,60 @@ export struct BookSplitPage {
   private dragStartRatio: number = 0.5;
 
   aboutToAppear(): void {
-    this.initSpreads();
-  }
-
-  private async initSpreads(): Promise<void> {
+    this.disposed = false;
     if (this.routeParam.imagePaths.length === 0) {
       this.pageStack.pop();
       return;
     }
-    this.isBusy = true;
-    this.busyText = '正在自动识别书脊中缝...';
     const list: SpreadDraft[] = [];
     for (let i = 0; i < this.routeParam.imagePaths.length; i++) {
-      const path: string = this.routeParam.imagePaths[i];
-      let ratio: number = 0.5;
-      let dims: number[] = [1400, 1000];
-      try {
-        dims = await ImageIOService.getImageDimensions(path);
-        ratio = await ImageIOService.detectBookGutter(path);
-      } catch (err) {
-        Logger.warn('BookSplitPage', `detect gutter failed: ${JSON.stringify(err)}`);
-      }
-      list.push({
-        sourcePath: path,
-        splitRatio: ratio,
-        imgW: dims[0],
-        imgH: dims[1]
-      });
+      list.push({ sourcePath: this.routeParam.imagePaths[i], splitRatio: 0.5, imgW: 1400, imgH: 1000 });
     }
     this.spreads = list;
     this.spreadCount = list.length;
     this.currentIdx = 0;
-    this.activeSplitRatio = list[0].splitRatio;
-    this.isBusy = false;
-    this.redrawSplitGuide();
+    this.activeSplitRatio = 0.5;
+    // 待推页动效完成后再检测书脊中缝，保证切页无卡顿
+    this.initTimer = setTimeout(() => {
+      this.initTimer = -1;
+      this.initSpreads();
+    }, 80);
+  }
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+    if (this.initTimer !== -1) {
+      clearTimeout(this.initTimer);
+      this.initTimer = -1;
+    }
+  }
+
+  private async initSpreads(): Promise<void> {
+    if (this.disposed || this.spreads.length === 0) {
+      return;
+    }
+    this.isBusy = true;
+    this.busyText = '正在自动识别书脊中缝...';
+    for (let i = 0; i < this.spreads.length; i++) {
+      if (this.disposed) {
+        return;
+      }
+      const path: string = this.spreads[i].sourcePath;
+      try {
+        const dims: number[] = await ImageIOService.getImageDimensions(path);
+        const ratio: number = await ImageIOService.detectBookGutter(path);
+        this.spreads[i].imgW = dims[0];
+        this.spreads[i].imgH = dims[1];
+        this.spreads[i].splitRatio = ratio;
+      } catch (err) {
+        Logger.warn('BookSplitPage', `detect gutter failed: ${JSON.stringify(err)}`);
+      }
+    }
+    if (!this.disposed) {
+      this.activeSplitRatio = this.spreads[this.currentIdx].splitRatio;
+      this.isBusy = false;
+      this.redrawSplitGuide();
+    }
   }
 
   private getCurrentUri(): string {
@@ -264,6 +288,7 @@ export struct BookSplitPage {
             .fontColor($r('app.color.on_dark_primary'))
             .height(40)
             .padding({ left: 6, right: 10 })
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               if (!this.isBusy) {
                 this.pageStack.pop();
@@ -298,6 +323,7 @@ export struct BookSplitPage {
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(17)
             .enabled(!this.isBusy)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.saveSplitPages();
             })
@@ -313,6 +339,9 @@ export struct BookSplitPage {
               .width('100%')
               .height('100%')
               .objectFit(ImageFit.Contain)
+              .sourceSize({ width: 1280, height: 1600 })
+              .interpolation(ImageInterpolation.Medium)
+              .draggable(false)
               .padding(8)
           }
 
@@ -361,6 +390,7 @@ export struct BookSplitPage {
             .padding(20)
             .borderRadius(14)
             .backgroundColor($r('app.color.editor_busy_bg'))
+            .transition(AppMotion.panelTransition())
           }
         }
         .layoutWeight(1)
@@ -375,6 +405,7 @@ export struct BookSplitPage {
                 .fontSize(13)
                 .fontColor(this.currentIdx > 0 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
                 .padding(6)
+                .clickEffect(AppMotion.CLICK_BTN)
                 .onClick(() => {
                   this.switchSpread(this.currentIdx - 1);
                 })
@@ -386,6 +417,7 @@ export struct BookSplitPage {
                 .fontSize(13)
                 .fontColor(this.currentIdx < this.spreadCount - 1 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
                 .padding(6)
+                .clickEffect(AppMotion.CLICK_BTN)
                 .onClick(() => {
                   this.switchSpread(this.currentIdx + 1);
                 })
@@ -412,6 +444,7 @@ export struct BookSplitPage {
             .padding({ left: 12, right: 12 })
             .borderRadius(18)
             .backgroundColor($r('app.color.editor_busy_bg'))
+            .clickEffect(AppMotion.CLICK_CHIP)
             .onClick(() => {
               this.redetectCurrent();
             })
@@ -423,6 +456,7 @@ export struct BookSplitPage {
               .padding({ left: 12, right: 12 })
               .borderRadius(18)
               .backgroundColor($r('app.color.editor_busy_bg'))
+              .clickEffect(AppMotion.CLICK_CHIP)
               .onClick(() => {
                 this.activeSplitRatio = 0.5;
                 if (this.spreads.length > 0) {

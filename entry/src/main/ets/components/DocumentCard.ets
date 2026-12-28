@@ -1,4 +1,5 @@
 import { DocumentCardItem, ViewLayoutMode, formatDateTime } from '../model/ScanModels';
+import { AppMotion } from '../common/Motion';
 
 /**
  * 文档卡片（网格/列表两种形态）。
@@ -56,6 +57,7 @@ export struct DocumentCard {
             .height('100%')
             .objectFit(ImageFit.Cover)
             .sourceSize({ width: 360, height: 460 })
+            .interpolation(ImageInterpolation.Medium)
             .backgroundColor($r('app.color.surface_input'))
             .draggable(false)
         } else {
@@ -94,6 +96,7 @@ export struct DocumentCard {
         .backgroundColor($r('app.color.scrim_soft'))
         .position({ x: 8, y: 8 })
         .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
+        .clickEffect(AppMotion.CLICK_BTN)
         .accessibilityText(this.isStarred ? '取消收藏' : '收藏')
         .onClick(() => {
           this.onToggleStar(this.docId);
@@ -123,6 +126,7 @@ export struct DocumentCard {
           .height(28)
           .justifyContent(FlexAlign.End)
           .responseRegion({ x: -8, y: -8, width: 48, height: 44 })
+          .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('更多操作')
           .onClick(() => {
             this.onMore(this.docId);
@@ -157,6 +161,7 @@ export struct DocumentCard {
     .borderRadius(14)
     .border({ width: 0.5, color: $r('app.color.border_subtle') })
     .shadow({ radius: 8, color: $r('app.color.shadow_card'), offsetX: 0, offsetY: 2 })
+    .clickEffect(AppMotion.CLICK_CARD)
     .accessibilityText(`${this.title}，${this.pageCount}页`)
     .onClick(() => {
       this.onOpen(this.docId);
@@ -174,6 +179,7 @@ export struct DocumentCard {
             .borderRadius(8)
             .objectFit(ImageFit.Cover)
             .sourceSize({ width: 120, height: 152 })
+            .interpolation(ImageInterpolation.Medium)
             .backgroundColor($r('app.color.surface_input'))
             .draggable(false)
         } else {
@@ -242,6 +248,7 @@ export struct DocumentCard {
         .width(40)
         .height(40)
         .justifyContent(FlexAlign.Center)
+        .clickEffect(AppMotion.CLICK_BTN)
         .accessibilityText(this.isStarred ? '取消收藏' : '收藏')
         .onClick(() => {
           this.onToggleStar(this.docId);
@@ -255,6 +262,7 @@ export struct DocumentCard {
         .width(40)
         .height(40)
         .justifyContent(FlexAlign.Center)
+        .clickEffect(AppMotion.CLICK_BTN)
         .accessibilityText('更多操作')
         .onClick(() => {
           this.onMore(this.docId);
@@ -266,6 +274,7 @@ export struct DocumentCard {
     .borderRadius(14)
     .backgroundColor($r('app.color.surface_card'))
     .border({ width: 0.5, color: $r('app.color.border_subtle') })
+    .clickEffect(AppMotion.CLICK_CARD)
     .accessibilityText(`${this.title}，${this.pageCount}页`)
     .onClick(() => {
       this.onOpen(this.docId);

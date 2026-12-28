@@ -3,6 +3,7 @@ import { fileUri } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
 import { StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import {
   PdfCompressionLevel,
   PdfPreviewRouteParam,
@@ -178,6 +179,8 @@ export struct PdfPreviewPage {
         width: this.compression === level ? 1.2 : 0.5,
         color: this.compression === level ? $r('app.color.brand_primary') : $r('app.color.border_subtle')
       })
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .clickEffect(AppMotion.CLICK_CHIP)
       .onClick(() => {
         this.switchCompression(level);
       })
@@ -196,6 +199,7 @@ export struct PdfPreviewPage {
           .height(40)
           .borderRadius(20)
           .justifyContent(FlexAlign.Center)
+          .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('返回')
           .onClick(() => {
             this.pageStack.pop();
@@ -285,6 +289,8 @@ export struct PdfPreviewPage {
                     .constraintSize({ maxHeight: 420 })
                     .objectFit(ImageFit.Contain)
                     .sourceSize({ width: 720, height: 1000 })
+                    .interpolation(ImageInterpolation.Medium)
+                    .draggable(false)
                     .backgroundColor(Color.White)
                     .borderRadius(8)
                   Text(`第 ${idx + 1} / ${this.routeParam.pageCount} 页`)
@@ -316,6 +322,7 @@ export struct PdfPreviewPage {
             .borderRadius(24)
             .border({ width: 0.8, color: $r('app.color.border_subtle') })
             .enabled(!this.isRebuilding)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.savePdf();
             })
@@ -329,6 +336,7 @@ export struct PdfPreviewPage {
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(24)
             .enabled(!this.isRebuilding)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.sharePdf();
             })

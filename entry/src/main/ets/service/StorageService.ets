@@ -79,6 +79,42 @@ export class StorageService {
     }
   }
 
+  /**
+   * 异步拷贝用户选取的文件 URI 到沙箱（避免批量导入多张大图时阻塞 UI 主线程导致掉帧）。
+   */
+  public static async copyUriToSandboxAsync(sourceUri: string, targetFileName: string): Promise<string> {
+    const targetPath: string = StorageService.buildScanFilePath(targetFileName);
+    let srcFile: fileIo.File | null = null;
+    let dstFile: fileIo.File | null = null;
+    try {
+      srcFile = await fileIo.open(sourceUri, fileIo.OpenMode.READ_ONLY);
+      dstFile = await fileIo.open(
+        targetPath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+      );
+      await fileIo.copyFile(srcFile.fd, dstFile.fd);
+      return targetPath;
+    } catch (err) {
+      Logger.error('StorageService', `copyUriToSandboxAsync failed: ${JSON.stringify(err)}`);
+      throw new Error(`无法导入文件: ${sourceUri}`);
+    } finally {
+      if (srcFile !== null) {
+        try {
+          await fileIo.close(srcFile);
+        } catch (e) {
+          Logger.warn('StorageService', `close async src failed: ${JSON.stringify(e)}`);
+        }
+      }
+      if (dstFile !== null) {
+        try {
+          await fileIo.close(dstFile);
+        } catch (e) {
+          Logger.warn('StorageService', `close async dst failed: ${JSON.stringify(e)}`);
+        }
+      }
+    }
+  }
+
   public static readFileBytes(filePath: string): Uint8Array {
     let file: fileIo.File | null = null;
     try {

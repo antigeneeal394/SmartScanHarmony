@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import {
   BookSplitRouteParam,
   CropEnhanceRouteParam,
@@ -38,6 +39,8 @@ struct Index {
   @State ready: boolean = false;
   @State showQuickScanSheet: boolean = false;
   @State privacyPending: boolean = false;
+  private tabsController: TabsController = new TabsController();
+  private isPickingGallery: boolean = false;
 
   private privacyDialog: CustomDialogController = new CustomDialogController({
     builder: PrivacyAgreementDialog({
@@ -133,6 +136,10 @@ struct Index {
   }
 
   private async importFromGallery(): Promise<void> {
+    if (this.isPickingGallery) {
+      return;
+    }
+    this.isPickingGallery = true;
     this.showQuickScanSheet = false;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery();
@@ -149,7 +156,17 @@ struct Index {
     } catch (err) {
       Logger.warn('Index', `importFromGallery failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片或导入失败' });
+    } finally {
+      this.isPickingGallery = false;
     }
+  }
+
+  private switchTab(index: number): void {
+    if (this.currentTab === index) {
+      return;
+    }
+    this.currentTab = index;
+    this.tabsController.changeIndex(index);
   }
 
   @Builder
@@ -244,6 +261,7 @@ struct Index {
     .borderRadius(14)
     .backgroundColor($r('app.color.surface_card'))
     .border({ width: 0.6, color: $r('app.color.border_subtle') })
+    .clickEffect(AppMotion.CLICK_CARD)
     .onClick(() => {
       onTap();
     })
@@ -269,6 +287,7 @@ struct Index {
         .backgroundColor($r('app.color.brand_primary'))
         .shadow({ radius: 14, color: $r('app.color.scan_fab_shadow'), offsetX: 0, offsetY: 6 })
         .offset({ y: -14 })
+        .clickEffect(AppMotion.CLICK_FAB)
         .accessibilityText('新建扫描')
         .onClick(() => {
           this.showQuickScanSheet = true;
@@ -290,6 +309,7 @@ struct Index {
       .layoutWeight(1)
       .height('100%')
       .justifyContent(FlexAlign.Center)
+      .clickEffect(AppMotion.CLICK_BTN)
       .accessibilityText('快速扫描文档')
       .onClick(() => {
         this.openAiScanner(ScanLaunchMode.DOCUMENT);
@@ -308,6 +328,8 @@ struct Index {
       SymbolGlyph(icon)
         .fontSize(20)
         .fontColor([this.currentTab === index ? $r('app.color.brand_primary') : $r('app.color.ink_secondary')])
+        .scale({ x: this.currentTab === index ? 1.08 : 1.0, y: this.currentTab === index ? 1.08 : 1.0 })
+        .animation({ curve: AppMotion.snappySpring() })
       Text(label)
         .fontSize(11)
         .fontWeight(this.currentTab === index ? FontWeight.Bold : FontWeight.Regular)
@@ -316,9 +338,10 @@ struct Index {
     .layoutWeight(1)
     .height('100%')
     .justifyContent(FlexAlign.Center)
+    .clickEffect(AppMotion.CLICK_BTN)
     .accessibilityText(label)
     .onClick(() => {
-      this.currentTab = index;
+      this.switchTab(index);
     })
   }
 
@@ -340,19 +363,31 @@ struct Index {
           .justifyContent(FlexAlign.Center)
         } else {
           Stack({ alignContent: Alignment.Bottom }) {
-            Column() {
-              if (this.currentTab === 0) {
+            // 使用原生 Tabs 保活三大主页面：切换 Tab 零销毁重建、保留列表滚动位置与解码缓存、原生顺滑切页
+            Tabs({ barPosition: BarPosition.End, index: this.currentTab, controller: this.tabsController }) {
+              TabContent() {
                 DocumentsHomePage({
                   onRequestScan: () => {
                     this.showQuickScanSheet = true;
                   }
                 })
-              } else if (this.currentTab === 1) {
+              }
+
+              TabContent() {
                 ToolboxPage()
-              } else {
+              }
+
+              TabContent() {
                 SettingsPage()
               }
             }
+            .barHeight(0)
+            .scrollable(false)
+            .animationDuration(240)
+            .animationMode(AnimationMode.ACTION_FIRST)
+            .onChange((idx: number) => {
+              this.currentTab = idx;
+            })
             .width('100%')
             .height('100%')
             .padding({ bottom: 60 + this.bottomInsetVp })

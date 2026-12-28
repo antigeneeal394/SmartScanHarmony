@@ -16,6 +16,7 @@ import { ExportShareService } from '../service/ExportShareService';
 import { DocumentCard, DocumentCardDataSource } from '../components/DocumentCard';
 import { EmptyStateView } from '../components/EmptyStateView';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 
 @Component
 export struct DocumentsHomePage {
@@ -29,6 +30,7 @@ export struct DocumentsHomePage {
   @State docCount: number = 0;
   private dataSource: DocumentCardDataSource = new DocumentCardDataSource();
   private searchTimer: number = -1;
+  private isPicking: boolean = false;
   @State folders: ScanFolder[] = [];
   @State selectedFolderId: string = FolderId.ALL;
   @State keyword: string = '';
@@ -178,7 +180,9 @@ export struct DocumentsHomePage {
   private async toggleLayout(): Promise<void> {
     const next: ViewLayoutMode =
       this.layoutMode === ViewLayoutMode.GRID ? ViewLayoutMode.LIST : ViewLayoutMode.GRID;
-    this.layoutMode = next;
+    this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
+      this.layoutMode = next;
+    });
     const repo: DocumentRepository = DocumentRepository.getInstance();
     const s = repo.getSettings();
     s.viewMode = next;
@@ -186,6 +190,10 @@ export struct DocumentsHomePage {
   }
 
   private async importQuick(): Promise<void> {
+    if (this.isPicking) {
+      return;
+    }
+    this.isPicking = true;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery();
       if (paths.length === 0) {
@@ -201,6 +209,8 @@ export struct DocumentsHomePage {
     } catch (err) {
       Logger.warn('DocumentsHomePage', `importQuick cancelled/failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片' });
+    } finally {
+      this.isPicking = false;
     }
   }
 
@@ -221,9 +231,13 @@ export struct DocumentsHomePage {
         width: this.selectedFolderId === id ? 0 : 0.6,
         color: $r('app.color.border_subtle')
       })
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .clickEffect(AppMotion.CLICK_CHIP)
       .onClick(() => {
-        this.selectedFolderId = id;
-        this.refreshList();
+        if (this.selectedFolderId !== id) {
+          this.selectedFolderId = id;
+          this.refreshList();
+        }
       })
   }
 
@@ -282,6 +296,7 @@ export struct DocumentsHomePage {
                     ? $r('app.color.brand_primary')
                     : $r('app.color.surface_input')
                 )
+                .clickEffect(AppMotion.CLICK_CHIP)
                 .onClick(async () => {
                   this.showMoreSheet = false;
                   if (this.activeDoc !== null) {
@@ -329,6 +344,7 @@ export struct DocumentsHomePage {
     .padding({ left: 14, right: 14 })
     .borderRadius(12)
     .backgroundColor($r('app.color.surface_card'))
+    .clickEffect(AppMotion.CLICK_CARD)
     .accessibilityText(label)
     .onClick(() => {
       onTap();
@@ -369,6 +385,7 @@ export struct DocumentsHomePage {
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .borderRadius(10)
         .backgroundColor($r('app.color.brand_primary_soft'))
+        .clickEffect(AppMotion.CLICK_CHIP)
         .onClick(() => {
           this.renameInput = this.suggestedRenameTitle;
         })
@@ -381,6 +398,7 @@ export struct DocumentsHomePage {
           .fontColor($r('app.color.ink_primary'))
           .backgroundColor($r('app.color.surface_card'))
           .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.showRenameSheet = false;
           })
@@ -391,6 +409,7 @@ export struct DocumentsHomePage {
           .fontColor(Color.White)
           .backgroundColor($r('app.color.brand_primary'))
           .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(async () => {
             if (this.activeDoc !== null && this.renameInput.trim().length > 0) {
               await DocumentRepository.getInstance().renameDocument(this.activeDoc.id, this.renameInput);
@@ -429,6 +448,7 @@ export struct DocumentsHomePage {
           .fontColor($r('app.color.ink_primary'))
           .backgroundColor($r('app.color.surface_card'))
           .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.showNewFolderSheet = false;
           })
@@ -439,6 +459,7 @@ export struct DocumentsHomePage {
           .fontColor(Color.White)
           .backgroundColor($r('app.color.brand_primary'))
           .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(async () => {
             if (this.newFolderInput.trim().length > 0) {
               await DocumentRepository.getInstance().addFolder(this.newFolderInput);
@@ -487,6 +508,7 @@ export struct DocumentsHomePage {
           .borderRadius(12)
           .justifyContent(FlexAlign.Center)
           .backgroundColor($r('app.color.surface_card'))
+          .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText(this.layoutMode === ViewLayoutMode.GRID ? '切换为列表视图' : '切换为网格视图')
           .onClick(() => {
             this.toggleLayout();
@@ -502,6 +524,7 @@ export struct DocumentsHomePage {
           .borderRadius(12)
           .justifyContent(FlexAlign.Center)
           .backgroundColor($r('app.color.surface_card'))
+          .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('切换排序方式')
           .onClick(() => {
             this.cycleSort();
@@ -517,6 +540,7 @@ export struct DocumentsHomePage {
           .borderRadius(12)
           .justifyContent(FlexAlign.Center)
           .backgroundColor($r('app.color.brand_primary_soft'))
+          .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('从相册导入')
           .onClick(() => {
             this.importQuick();
@@ -566,6 +590,7 @@ export struct DocumentsHomePage {
             .padding({ left: 10, right: 10, top: 6, bottom: 6 })
             .borderRadius(16)
             .backgroundColor($r('app.color.brand_primary_soft'))
+            .clickEffect(AppMotion.CLICK_CHIP)
             .onClick(() => {
               this.newFolderInput = '';
               this.showNewFolderSheet = true;

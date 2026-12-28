@@ -2,6 +2,7 @@ import { fileUri } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
 import { StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import {
   PageAnnotateRouteParam,
   Point2D,
@@ -643,6 +644,8 @@ export struct PageAnnotatePage {
               width: this.padInkHex === ink.hex ? 2 : 0.6,
               color: this.padInkHex === ink.hex ? $r('app.color.brand_primary') : $r('app.color.border_subtle')
             })
+            .animation({ duration: 150, curve: Curve.EaseOut })
+            .clickEffect(AppMotion.CLICK_CHIP)
             .accessibilityText(`选择${ink.label}墨水`)
             .onClick(() => {
               this.padInkHex = ink.hex;
@@ -691,6 +694,7 @@ export struct PageAnnotatePage {
           .backgroundColor($r('app.color.surface_card'))
           .border({ width: 0.8, color: $r('app.color.border_subtle') })
           .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.clearSignPad();
           })
@@ -703,6 +707,7 @@ export struct PageAnnotatePage {
           .fontColor(Color.White)
           .backgroundColor($r('app.color.brand_primary'))
           .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.confirmNewSignature();
           })
@@ -727,10 +732,15 @@ export struct PageAnnotatePage {
     .layoutWeight(1)
     .constraintSize({ minHeight: 48 })
     .justifyContent(FlexAlign.Center)
+    .clickEffect(AppMotion.CLICK_BTN)
     .accessibilityText(label)
     .onClick(() => {
-      this.activeMode = mode;
-      this.redrawOverlay();
+      if (this.activeMode !== mode) {
+        this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
+          this.activeMode = mode;
+        });
+        this.redrawOverlay();
+      }
     })
   }
 
@@ -744,6 +754,7 @@ export struct PageAnnotatePage {
             .fontColor($r('app.color.on_dark_primary'))
             .height(40)
             .padding({ left: 6, right: 8 })
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.handleBack();
             })
@@ -761,6 +772,7 @@ export struct PageAnnotatePage {
             .height(40)
             .padding({ left: 8, right: 8 })
             .enabled(this.historyCount > 0 && !this.isSaving)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.undoLast();
             })
@@ -773,6 +785,7 @@ export struct PageAnnotatePage {
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(17)
             .enabled(!this.isSaving)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.saveAnnotations();
             })
@@ -788,6 +801,9 @@ export struct PageAnnotatePage {
               .width('100%')
               .height('100%')
               .objectFit(ImageFit.Contain)
+              .sourceSize({ width: 1200, height: 1600 })
+              .interpolation(ImageInterpolation.Medium)
+              .draggable(false)
           }
 
           Canvas(this.overlayCtx)
@@ -820,6 +836,7 @@ export struct PageAnnotatePage {
             .padding(20)
             .borderRadius(14)
             .backgroundColor($r('app.color.editor_busy_bg'))
+            .transition(AppMotion.panelTransition())
           }
         }
         .layoutWeight(1)
@@ -830,132 +847,147 @@ export struct PageAnnotatePage {
         Column({ space: 10 }) {
           if (this.activeMode === 0) {
             // 手写签名区：复用签名列表 + 大小调节
-            Scroll() {
-              Row({ space: 8 }) {
-                Row({ space: 4 }) {
-                  SymbolGlyph($r('sys.symbol.plus'))
-                    .fontSize(14)
-                    .fontColor([$r('app.color.editor_accent')])
-                  Text('手写新签名')
-                    .fontSize(13)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.editor_accent'))
-                }
-                .height(36)
-                .padding({ left: 12, right: 12 })
-                .borderRadius(18)
-                .border({ width: 1, color: $r('app.color.editor_accent') })
-                .onClick(() => {
-                  this.openSignPad();
-                })
-
-                ForEach(this.savedSignatures, (sig: SavedSignature) => {
-                  Row({ space: 6 }) {
-                    Column()
-                      .width(8)
-                      .height(8)
-                      .borderRadius(4)
-                      .backgroundColor(sig.inkHex)
-                    Text(sig.name)
+            Column({ space: 10 }) {
+              Scroll() {
+                Row({ space: 8 }) {
+                  Row({ space: 4 }) {
+                    SymbolGlyph($r('sys.symbol.plus'))
+                      .fontSize(14)
+                      .fontColor([$r('app.color.editor_accent')])
+                    Text('手写新签名')
                       .fontSize(13)
-                      .fontColor($r('app.color.on_dark_primary'))
-                      .onClick(() => {
-                        this.placeSavedSignature(sig);
-                      })
-                    SymbolGlyph($r('sys.symbol.xmark'))
-                      .fontSize(11)
-                      .fontColor([$r('app.color.on_dark_tertiary')])
-                      .padding({ left: 4, right: 2 })
-                      .accessibilityText(`删除${sig.name}`)
-                      .onClick(() => {
-                        this.deleteSavedSig(sig.id);
-                      })
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('app.color.editor_accent'))
                   }
                   .height(36)
-                  .padding({ left: 10, right: 10 })
+                  .padding({ left: 12, right: 12 })
                   .borderRadius(18)
-                  .backgroundColor($r('app.color.editor_busy_bg'))
-                }, (sig: SavedSignature) => sig.id)
-              }
-              .padding({ left: 14, right: 14 })
-            }
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .width('100%')
+                  .border({ width: 1, color: $r('app.color.editor_accent') })
+                  .clickEffect(AppMotion.CLICK_CHIP)
+                  .onClick(() => {
+                    this.openSignPad();
+                  })
 
-            if (this.selectedSigIdx >= 0) {
-              Row({ space: 10 }) {
-                Text('大小')
-                  .fontSize(12)
-                  .fontColor($r('app.color.on_dark_secondary'))
-                Slider({ value: this.activeSigScalePct, min: 14, max: 65, step: 1 })
-                  .layoutWeight(1)
-                  .selectedColor($r('app.color.editor_accent'))
-                  .onChange((val: number) => {
-                    this.activeSigScalePct = Math.round(val);
-                    if (this.selectedSigIdx >= 0 && this.selectedSigIdx < this.placedSignatures.length) {
-                      this.placedSignatures[this.selectedSigIdx].widthRatio = this.activeSigScalePct / 100;
-                      this.redrawOverlay();
+                  ForEach(this.savedSignatures, (sig: SavedSignature) => {
+                    Row({ space: 6 }) {
+                      Column()
+                        .width(8)
+                        .height(8)
+                        .borderRadius(4)
+                        .backgroundColor(sig.inkHex)
+                      Text(sig.name)
+                        .fontSize(13)
+                        .fontColor($r('app.color.on_dark_primary'))
+                        .onClick(() => {
+                          this.placeSavedSignature(sig);
+                        })
+                      SymbolGlyph($r('sys.symbol.xmark'))
+                        .fontSize(11)
+                        .fontColor([$r('app.color.on_dark_tertiary')])
+                        .padding({ left: 4, right: 2 })
+                        .clickEffect(AppMotion.CLICK_BTN)
+                        .accessibilityText(`删除${sig.name}`)
+                        .onClick(() => {
+                          this.deleteSavedSig(sig.id);
+                        })
                     }
-                  })
-                Text('移除')
-                  .fontSize(12)
-                  .fontColor($r('app.color.danger'))
-                  .padding({ left: 8, right: 4, top: 6, bottom: 6 })
-                  .onClick(() => {
-                    this.removeSelectedSignature();
-                  })
+                    .height(36)
+                    .padding({ left: 10, right: 10 })
+                    .borderRadius(18)
+                    .backgroundColor($r('app.color.editor_busy_bg'))
+                    .clickEffect(AppMotion.CLICK_CHIP)
+                  }, (sig: SavedSignature) => sig.id)
+                }
+                .padding({ left: 14, right: 14 })
               }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
               .width('100%')
-              .padding({ left: 16, right: 16 })
-            } else {
-              Text('点击签名放入页面，拖动签名可自由调整位置')
-                .fontSize(12)
-                .fontColor($r('app.color.on_dark_tertiary'))
-            }
-          } else {
-            // 涂白擦除 / 马赛克：笔刷粗细 + 一句话说明
-            Row({ space: 10 }) {
-              Text('画笔')
-                .fontSize(12)
-                .fontColor($r('app.color.on_dark_secondary'))
-              ForEach(BRUSH_LABELS, (label: string, idx: number) => {
-                Text(label)
-                  .fontSize(13)
-                  .fontWeight(this.brushSizeIdx === idx ? FontWeight.Bold : FontWeight.Regular)
-                  .fontColor(this.brushSizeIdx === idx ? $r('app.color.editor_bg') : $r('app.color.on_dark_primary'))
-                  .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-                  .borderRadius(14)
-                  .backgroundColor(this.brushSizeIdx === idx ? $r('app.color.editor_accent') : $r('app.color.editor_busy_bg'))
-                  .onClick(() => {
-                    this.brushSizeIdx = idx;
-                  })
-              }, (label: string) => label)
 
-              Blank()
-
-              if (this.historyCount > 0) {
-                Text('清空')
+              if (this.selectedSigIdx >= 0) {
+                Row({ space: 10 }) {
+                  Text('大小')
+                    .fontSize(12)
+                    .fontColor($r('app.color.on_dark_secondary'))
+                  Slider({ value: this.activeSigScalePct, min: 14, max: 65, step: 1 })
+                    .layoutWeight(1)
+                    .selectedColor($r('app.color.editor_accent'))
+                    .onChange((val: number) => {
+                      this.activeSigScalePct = Math.round(val);
+                      if (this.selectedSigIdx >= 0 && this.selectedSigIdx < this.placedSignatures.length) {
+                        this.placedSignatures[this.selectedSigIdx].widthRatio = this.activeSigScalePct / 100;
+                        this.redrawOverlay();
+                      }
+                    })
+                  Text('移除')
+                    .fontSize(12)
+                    .fontColor($r('app.color.danger'))
+                    .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+                    .clickEffect(AppMotion.CLICK_BTN)
+                    .onClick(() => {
+                      this.removeSelectedSignature();
+                    })
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16 })
+              } else {
+                Text('点击签名放入页面，拖动签名可自由调整位置')
                   .fontSize(12)
                   .fontColor($r('app.color.on_dark_tertiary'))
-                  .padding(6)
-                  .onClick(() => {
-                    this.resetAll();
-                  })
               }
             }
             .width('100%')
-            .padding({ left: 16, right: 16 })
+            .transition(AppMotion.panelTransition())
+          } else {
+            // 涂白擦除 / 马赛克：笔刷粗细 + 一句话说明
+            Column({ space: 8 }) {
+              Row({ space: 10 }) {
+                Text('画笔')
+                  .fontSize(12)
+                  .fontColor($r('app.color.on_dark_secondary'))
+                ForEach(BRUSH_LABELS, (label: string, idx: number) => {
+                  Text(label)
+                    .fontSize(13)
+                    .fontWeight(this.brushSizeIdx === idx ? FontWeight.Bold : FontWeight.Regular)
+                    .fontColor(this.brushSizeIdx === idx ? $r('app.color.editor_bg') : $r('app.color.on_dark_primary'))
+                    .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+                    .borderRadius(14)
+                    .backgroundColor(this.brushSizeIdx === idx ? $r('app.color.editor_accent') : $r('app.color.editor_busy_bg'))
+                    .animation({ duration: 150, curve: Curve.EaseOut })
+                    .clickEffect(AppMotion.CLICK_CHIP)
+                    .onClick(() => {
+                      this.brushSizeIdx = idx;
+                    })
+                }, (label: string) => label)
 
-            Text(
-              this.activeMode === 1
-                ? '在污渍、手指印或手写批注上涂抹，保存时自动取周边纸色自然覆盖'
-                : '涂抹手机号、身份证号或金额，导出 PDF 与图片后不可还原'
-            )
-              .fontSize(11)
-              .fontColor($r('app.color.on_dark_tertiary'))
-              .padding({ left: 16, right: 16 })
+                Blank()
+
+                if (this.historyCount > 0) {
+                  Text('清空')
+                    .fontSize(12)
+                    .fontColor($r('app.color.on_dark_tertiary'))
+                    .padding(6)
+                    .clickEffect(AppMotion.CLICK_BTN)
+                    .onClick(() => {
+                      this.resetAll();
+                    })
+                }
+              }
               .width('100%')
+              .padding({ left: 16, right: 16 })
+
+              Text(
+                this.activeMode === 1
+                  ? '在污渍、手指印或手写批注上涂抹，保存时自动取周边纸色自然覆盖'
+                  : '涂抹手机号、身份证号或金额，导出 PDF 与图片后不可还原'
+              )
+                .fontSize(11)
+                .fontColor($r('app.color.on_dark_tertiary'))
+                .padding({ left: 16, right: 16 })
+                .width('100%')
+            }
+            .width('100%')
+            .transition(AppMotion.panelTransition())
           }
 
           Row() {

@@ -192,8 +192,8 @@ export struct CropOverlayView {
             }
             const nx: number = this.dragStartX + event.offsetX / box[2];
             const ny: number = this.dragStartY + event.offsetY / box[3];
+            // setPoint 会更新 @Link corners 并通过 @Watch('redraw') 自动重绘一次，无需重复绘制
             this.setPoint(this.activeIndex, nx, ny);
-            this.redraw();
           })
           .onActionEnd(() => {
             this.activeIndex = -1;

@@ -2,6 +2,7 @@ import { fileUri } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
 import { FolderId, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import {
   DocumentDetailRouteParam,
   ScanFilterType,
@@ -29,8 +30,13 @@ export struct IdCardScanPage {
   @State selectedFilter: ScanFilterType = ScanFilterType.ENHANCED;
   @State addWatermarkLines: boolean = true;
   @State isGenerating: boolean = false;
+  private isPicking: boolean = false;
 
   private async pickSide(isFront: boolean): Promise<void> {
+    if (this.isPicking) {
+      return;
+    }
+    this.isPicking = true;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery(1);
       if (paths.length === 0) {
@@ -44,6 +50,8 @@ export struct IdCardScanPage {
     } catch (err) {
       Logger.warn('IdCardScanPage', `operation cancelled/failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片' });
+    } finally {
+      this.isPicking = false;
     }
   }
 
@@ -120,6 +128,9 @@ export struct IdCardScanPage {
             .height('100%')
             .borderRadius(12)
             .objectFit(ImageFit.Cover)
+            .sourceSize({ width: 800, height: 520 })
+            .interpolation(ImageInterpolation.Medium)
+            .draggable(false)
         } else {
           Column({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.person_crop_circle_fill'))
@@ -140,6 +151,7 @@ export struct IdCardScanPage {
         style: path.length > 0 ? BorderStyle.Solid : BorderStyle.Dashed,
         color: path.length > 0 ? $r('app.color.brand_primary') : $r('app.color.border_subtle')
       })
+      .clickEffect(AppMotion.CLICK_CARD)
       .onClick(() => {
         onTap();
       })
@@ -164,6 +176,8 @@ export struct IdCardScanPage {
           ? $r('app.color.brand_primary')
           : $r('app.color.surface_input')
       )
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .clickEffect(AppMotion.CLICK_CHIP)
       .onClick(() => {
         this.selectedFilter = filter;
       })
@@ -182,6 +196,7 @@ export struct IdCardScanPage {
           .height(40)
           .borderRadius(20)
           .justifyContent(FlexAlign.Center)
+          .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('返回')
           .onClick(() => {
             this.pageStack.pop();
@@ -273,6 +288,7 @@ export struct IdCardScanPage {
             .fontColor(Color.White)
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(24)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.composeAndSave();
             })

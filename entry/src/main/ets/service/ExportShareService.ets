@@ -47,7 +47,7 @@ export class ExportShareService {
     const savedPaths: string[] = [];
     for (let i = 0; i < result.photoUris.length; i++) {
       const uri: string = result.photoUris[i];
-      const sandboxPath: string = StorageService.copyUriToSandbox(uri, `${generateId('orig')}_${i}.jpg`);
+      const sandboxPath: string = await StorageService.copyUriToSandboxAsync(uri, `${generateId('orig')}_${i}.jpg`);
       savedPaths.push(sandboxPath);
     }
     return savedPaths;
@@ -166,20 +166,27 @@ export class ExportShareService {
       return false;
     }
 
-    const bytes: Uint8Array = StorageService.readFileBytes(sandboxFilePath);
+    let src: fileIo.File | null = null;
     let dst: fileIo.File | null = null;
     try {
-      dst = fileIo.openSync(
+      src = await fileIo.open(sandboxFilePath, fileIo.OpenMode.READ_ONLY);
+      dst = await fileIo.open(
         uris[0],
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
       );
-      const copyBuf: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      fileIo.writeSync(dst.fd, copyBuf);
+      await fileIo.copyFile(src.fd, dst.fd);
       return true;
     } finally {
+      if (src !== null) {
+        try {
+          await fileIo.close(src);
+        } catch (e) {
+          Logger.warn('ExportShareService', `close src doc failed: ${JSON.stringify(e)}`);
+        }
+      }
       if (dst !== null) {
         try {
-          fileIo.closeSync(dst);
+          await fileIo.close(dst);
         } catch (e) {
           Logger.warn('ExportShareService', `close saved doc failed: ${JSON.stringify(e)}`);
         }

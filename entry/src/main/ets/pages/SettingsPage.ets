@@ -3,6 +3,7 @@ import { taskpool } from '@kit.ArkTS';
 import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import { computeDirBytesTask } from '../service/ConcurrentTasks';
 import {
   AppSettings,
@@ -112,6 +113,7 @@ export struct SettingsPage {
     .width('100%')
     .height(52)
     .padding({ left: 14, right: 14 })
+    .clickEffect(AppMotion.CLICK_CARD)
     .accessibilityText(label)
     .onClick(() => {
       onTap();
@@ -187,12 +189,13 @@ export struct SettingsPage {
         .fontSize(13)
         .fontColor($r('app.color.brand_primary'))
         .margin({ right: 6 })
-      Text('›')
-        .fontSize(18)
-        .fontColor($r('app.color.ink_tertiary'))
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(16)
+        .fontColor([$r('app.color.ink_tertiary')])
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+    .clickEffect(AppMotion.CLICK_CARD)
     .onClick(() => {
       onTap();
     })
@@ -227,6 +230,7 @@ export struct SettingsPage {
           .fontColor($r('app.color.ink_primary'))
           .backgroundColor($r('app.color.surface_card'))
           .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             const next = DocumentRepository.getInstance().getSettings();
             next.watermarkText = '';
@@ -240,6 +244,7 @@ export struct SettingsPage {
           .fontColor(Color.White)
           .backgroundColor($r('app.color.brand_primary'))
           .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             const next = DocumentRepository.getInstance().getSettings();
             next.watermarkText = this.watermarkDraft.trim();
@@ -292,6 +297,8 @@ export struct SettingsPage {
                         ? $r('app.color.brand_primary')
                         : $r('app.color.surface_input')
                     )
+                    .animation({ duration: 160, curve: Curve.EaseOut })
+                    .clickEffect(AppMotion.CLICK_CHIP)
                     .onClick(() => {
                       const next = DocumentRepository.getInstance().getSettings();
                       next.defaultFilter = p.id as ScanFilterType;
@@ -425,6 +432,7 @@ export struct SettingsPage {
           }
           .width('100%')
           .padding(14)
+          .clickEffect(AppMotion.CLICK_CARD)
           .onClick(() => {
             const freed: number = StorageService.clearExportsCache();
             this.refreshStorage();

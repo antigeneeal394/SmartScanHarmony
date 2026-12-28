@@ -1,3 +1,5 @@
+import { AppMotion } from '../common/Motion';
+
 /**
  * 首次启动隐私政策弹窗。
  *
@@ -32,14 +34,18 @@ export struct PrivacyAgreementDialog {
               .fontSize(13)
               .lineHeight(21)
               .fontColor($r('app.color.ink_secondary'))
+              .transition(AppMotion.panelTransition())
           } else {
             Text($r('app.string.privacy_view_full'))
               .fontSize(14)
               .fontColor($r('app.color.brand_primary'))
               .height(40)
+              .clickEffect(AppMotion.CLICK_CHIP)
               .accessibilityText('查看完整隐私政策')
               .onClick(() => {
-                this.showFullText = true;
+                this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
+                  this.showFullText = true;
+                });
               })
           }
         }
@@ -56,6 +62,7 @@ export struct PrivacyAgreementDialog {
           .height(40)
           .fontColor($r('app.color.ink_primary'))
           .backgroundColor($r('app.color.surface_input'))
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.controller?.close();
             this.onDisagree();
@@ -65,6 +72,7 @@ export struct PrivacyAgreementDialog {
           .height(40)
           .fontColor(Color.White)
           .backgroundColor($r('app.color.brand_primary'))
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.controller?.close();
             this.onAgree();

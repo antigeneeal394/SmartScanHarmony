@@ -3,6 +3,7 @@ import { fileUri } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
 import { RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
+import { AppMotion } from '../common/Motion';
 import {
   BookSplitRouteParam,
   CropEnhanceRouteParam,
@@ -65,6 +66,7 @@ export struct DocumentDetailPage {
   private pdfPathsByTier: Map<PdfCompressionLevel, string> = new Map<PdfCompressionLevel, string>();
   private longImagePath: string = '';
   private longImageTask: Promise<string> | null = null;
+  private isPicking: boolean = false;
 
   aboutToAppear(): void {
     this.reloadDoc();
@@ -449,9 +451,10 @@ export struct DocumentDetailPage {
 
   private async addFromGallery(): Promise<void> {
     this.showAddPageSheet = false;
-    if (this.doc === null) {
+    if (this.doc === null || this.isPicking) {
       return;
     }
+    this.isPicking = true;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery();
       if (paths.length === 0) {
@@ -467,14 +470,17 @@ export struct DocumentDetailPage {
     } catch (err) {
       Logger.warn('DocumentDetailPage', `addFromGallery cancelled/failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片' });
+    } finally {
+      this.isPicking = false;
     }
   }
 
   private async addFromBookSplit(): Promise<void> {
     this.showAddPageSheet = false;
-    if (this.doc === null) {
+    if (this.doc === null || this.isPicking) {
       return;
     }
+    this.isPicking = true;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery();
       if (paths.length === 0) {
@@ -488,6 +494,8 @@ export struct DocumentDetailPage {
     } catch (err) {
       Logger.warn('DocumentDetailPage', `addFromBookSplit cancelled/failed: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '未选择图片' });
+    } finally {
+      this.isPicking = false;
     }
   }
 
@@ -541,6 +549,7 @@ export struct DocumentDetailPage {
     .borderRadius(14)
     .justifyContent(FlexAlign.Center)
     .backgroundColor(bg)
+    .clickEffect(AppMotion.CLICK_CARD)
     .accessibilityText(label)
     .onClick(() => {
       onTap();
@@ -582,6 +591,7 @@ export struct DocumentDetailPage {
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .borderRadius(10)
         .backgroundColor($r('app.color.brand_primary_soft'))
+        .clickEffect(AppMotion.CLICK_CHIP)
         .onClick(() => {
           this.renameInput = this.suggestedRenameTitle;
         })
@@ -593,6 +603,7 @@ export struct DocumentDetailPage {
         .fontColor(Color.White)
         .backgroundColor($r('app.color.brand_primary'))
         .borderRadius(22)
+        .clickEffect(AppMotion.CLICK_BTN)
         .onClick(async () => {
           if (this.doc !== null && this.renameInput.trim().length > 0) {
             await DocumentRepository.getInstance().renameDocument(this.doc.id, this.renameInput);
@@ -647,6 +658,7 @@ export struct DocumentDetailPage {
           this.compressChip($r('app.string.share_compress_compact'), PdfCompressionLevel.COMPACT)
         }
         .width('100%')
+        .transition(AppMotion.panelTransition())
       }
 
       KnockShareCard({
@@ -665,6 +677,7 @@ export struct DocumentDetailPage {
           .border({ width: 0.8, color: $r('app.color.border_subtle') })
           .borderRadius(24)
           .enabled(!this.exportPreparing)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.saveToFiles();
           })
@@ -678,6 +691,7 @@ export struct DocumentDetailPage {
           .backgroundColor($r('app.color.brand_primary'))
           .borderRadius(24)
           .enabled(!this.exportPreparing)
+          .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.shareToApps();
           })
@@ -703,9 +717,13 @@ export struct DocumentDetailPage {
         width: this.shareFormat === fmt ? 1.2 : 0.6,
         color: this.shareFormat === fmt ? $r('app.color.brand_primary') : $r('app.color.border_subtle')
       })
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .clickEffect(AppMotion.CLICK_CHIP)
       .onClick(() => {
         if (this.shareFormat !== fmt) {
-          this.shareFormat = fmt;
+          this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
+            this.shareFormat = fmt;
+          });
           this.prewarmActiveExport();
         }
       })
@@ -722,6 +740,8 @@ export struct DocumentDetailPage {
       .constraintSize({ minHeight: 32 })
       .borderRadius(16)
       .backgroundColor(this.pdfCompression === level ? $r('app.color.brand_primary_soft') : $r('app.color.surface_input'))
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .clickEffect(AppMotion.CLICK_CHIP)
       .onClick(() => {
         if (this.pdfCompression !== level) {
           this.pdfCompression = level;
@@ -744,6 +764,7 @@ export struct DocumentDetailPage {
           .height(40)
           .borderRadius(20)
           .justifyContent(FlexAlign.Center)
+          .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('返回')
           .onClick(() => {
             this.pageStack.pop();
@@ -756,6 +777,7 @@ export struct DocumentDetailPage {
               .fontColor($r('app.color.ink_primary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .clickEffect(AppMotion.CLICK_CHIP)
               .onClick(() => {
                 if (this.doc !== null) {
                   this.renameInput = this.doc.title;
@@ -779,6 +801,7 @@ export struct DocumentDetailPage {
             .fontColor(Color.White)
             .backgroundColor($r('app.color.badge_pdf'))
             .borderRadius(17)
+            .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.exportPdf();
             })
@@ -793,7 +816,7 @@ export struct DocumentDetailPage {
           backgroundColor: $r('app.color.surface_page')
         })
 
-        // Main page viewer
+        // Main page viewer（cachedCount + 物理弹簧翻页曲线 + sourceSize 限幅解码，滑动零掉帧）
         if (this.doc !== null && this.doc.pages.length > 0) {
           Swiper(this.swiperController) {
             ForEach(this.doc.pages, (page: ScanPage) => {
@@ -802,6 +825,9 @@ export struct DocumentDetailPage {
                   .width('100%')
                   .height('100%')
                   .objectFit(ImageFit.Contain)
+                  .sourceSize({ width: 1200, height: 1600 })
+                  .interpolation(ImageInterpolation.Medium)
+                  .draggable(false)
                   .padding(14)
               }
               .width('100%')
@@ -809,6 +835,9 @@ export struct DocumentDetailPage {
             }, (page: ScanPage) => `${page.id}_${page.processedPath}`)
           }
           .index(this.currentPageIndex)
+          .cachedCount(2)
+          .curve(AppMotion.pageSpring())
+          .duration(240)
           .indicator(false)
           .loop(false)
           .onChange((idx: number) => {
@@ -833,6 +862,7 @@ export struct DocumentDetailPage {
               .constraintSize({ minHeight: 32 })
               .borderRadius(16)
               .backgroundColor($r('app.color.brand_primary_soft'))
+              .clickEffect(AppMotion.CLICK_CHIP)
               .accessibilityGroup(true)
               .onClick(() => {
                 this.openShareSheet();
@@ -856,6 +886,8 @@ export struct DocumentDetailPage {
                       .borderRadius(6)
                       .objectFit(ImageFit.Cover)
                       .sourceSize({ width: 92, height: 120 })
+                      .interpolation(ImageInterpolation.Medium)
+                      .draggable(false)
                     Text(`${idx + 1}`)
                       .fontSize(9)
                       .fontColor(Color.White)
@@ -870,6 +902,8 @@ export struct DocumentDetailPage {
                       : $r('app.color.border_subtle')
                   })
                   .borderRadius(7)
+                  .animation({ duration: 150, curve: Curve.EaseOut })
+                  .clickEffect(AppMotion.CLICK_CARD)
                   .onClick(() => {
                     this.currentPageIndex = idx;
                     this.swiperController.changeIndex(idx, true);
@@ -887,6 +921,7 @@ export struct DocumentDetailPage {
                 .borderRadius(7)
                 .justifyContent(FlexAlign.Center)
                 .backgroundColor($r('app.color.brand_primary_soft'))
+                .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('添加新页面')
                 .onClick(() => {
                   this.showAddPageSheet = true;
@@ -907,6 +942,7 @@ export struct DocumentDetailPage {
                 .width(28)
                 .height(28)
                 .justifyContent(FlexAlign.Center)
+                .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('前移一页')
                 .onClick(() => {
                   this.moveCurrentPage(-1);
@@ -920,6 +956,7 @@ export struct DocumentDetailPage {
                 .width(28)
                 .height(28)
                 .justifyContent(FlexAlign.Center)
+                .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('后移一页')
                 .onClick(() => {
                   this.moveCurrentPage(1);
@@ -992,6 +1029,7 @@ export struct DocumentDetailPage {
     .constraintSize({ minHeight: 48 })
     .justifyContent(FlexAlign.Center)
     .padding({ top: 4, bottom: 4 })
+    .clickEffect(AppMotion.CLICK_BTN)
     .accessibilityText(label)
     .onClick(() => {
       onTap();

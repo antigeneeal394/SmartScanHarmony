@@ -1,4 +1,5 @@
 import { FILTER_PRESETS, FilterPresetMeta, ScanFilterType } from '../model/ScanModels';
+import { AppMotion } from '../common/Motion';
 
 @Component
 export struct FilterStrip {
@@ -42,6 +43,8 @@ export struct FilterStrip {
       width: this.selectedFilter === preset.id ? 0 : 0.8,
       color: $r('app.color.border_subtle')
     })
+    .animation({ duration: 160, curve: Curve.EaseOut })
+    .clickEffect(AppMotion.CLICK_CHIP)
     .onClick(() => {
       this.onSelect(preset.id);
     })
