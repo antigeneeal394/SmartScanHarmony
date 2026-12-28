@@ -50,7 +50,7 @@
     },
     {
       "name": "privacy_policy_full",
-      "value": "Updated: Dec 2026\n\n1. Information we process: images you capture or pick are processed entirely on-device to create scans, OCR text and PDFs, and are stored in the app sandbox only. Titles, folders, OCR text and settings are kept in a local database. We do not collect device identifiers, location or contacts, embed no ads or analytics SDKs, and upload nothing.\n\n2. System capabilities: capturing uses the system Document Scanner, importing uses the system Photo Picker, saving/sharing uses system pickers and the share panel. They run only when you act, so no sensitive permission is requested.\n\n3. Storage & deletion: data stays on your device and is removed when you uninstall. You can delete documents or clear all data in Settings at any time.\n\n4. Your rights: view this policy any time in Settings > Privacy policy, or withdraw consent there.\n\n5. Contact: use the developer contact on the AppGallery details page."
+      "value": "Updated: Dec 2026\n\n1. Information we process: images you capture or pick are processed entirely on-device to create scans, OCR text and PDFs, and are stored in the app sandbox only. Titles, folders, OCR text and settings are kept in a local database. We do not collect device identifiers, location or contacts, embed no ads or analytics SDKs, and upload nothing.\n\n2. System capabilities: capturing uses the system Document Scanner, importing uses the system Photo Picker, saving/sharing uses system pickers and the share panel. They run only when you act, so no sensitive permission is requested. Tap to Share sends the file you choose directly to the nearby device over Bluetooth / Wi-Fi Direct via the system Huawei Share service only when you tap phones together; nothing passes through any server and the app receives no information about the other device.\n\n3. Storage & deletion: data stays on your device and is removed when you uninstall. You can delete documents or clear all data in Settings at any time.\n\n4. Your rights: view this policy any time in Settings > Privacy policy, or withdraw consent there.\n\n5. Contact: use the developer contact on the AppGallery details page."
     },
     {
       "name": "privacy_agree",
@@ -63,6 +63,70 @@
     {
       "name": "privacy_policy_title",
       "value": "Privacy policy"
+    },
+    {
+      "name": "share_sheet_title",
+      "value": "Share document"
+    },
+    {
+      "name": "share_format_pdf",
+      "value": "PDF (all pages)"
+    },
+    {
+      "name": "share_format_image",
+      "value": "Current page image"
+    },
+    {
+      "name": "knock_title",
+      "value": "Tap to Share"
+    },
+    {
+      "name": "knock_guide",
+      "value": "Tap the top of your phone against the top of the other phone to send"
+    },
+    {
+      "name": "knock_requirement",
+      "value": "The other phone must be unlocked with the screen on and run HarmonyOS 5 or later. No network needed."
+    },
+    {
+      "name": "knock_status_ready",
+      "value": "Ready. Tap phones to send"
+    },
+    {
+      "name": "knock_status_preparing",
+      "value": "Preparing PDF…"
+    },
+    {
+      "name": "knock_status_unsupported",
+      "value": "Tap to Share isn't supported on this device. Use the options below."
+    },
+    {
+      "name": "knock_sent_toast",
+      "value": "Shared via Tap to Share"
+    },
+    {
+      "name": "knock_failed_toast",
+      "value": "Tap to Share failed. Please try again."
+    },
+    {
+      "name": "knock_hint_chip",
+      "value": "Tap to share with HarmonyOS 5+ phones"
+    },
+    {
+      "name": "share_to_apps",
+      "value": "Share to apps"
+    },
+    {
+      "name": "save_to_files",
+      "value": "Save to Files"
+    },
+    {
+      "name": "share_action",
+      "value": "Share"
+    },
+    {
+      "name": "share_panel_failed",
+      "value": "Unable to open the share panel"
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { picker, fileIo, fileUri } from '@kit.CoreFileKit';
+import { picker, fileIo } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { systemShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor as utd } from '@kit.ArkData';
@@ -11,6 +11,7 @@ import { PdfBuildOptions } from '../core/PdfGenerator';
 import { StorageService } from './StorageService';
 import { buildPdfFileTask } from './ConcurrentTasks';
 import { taskpool } from '@kit.ArkTS';
+import { KnockSharePayload, KnockShareService } from './KnockShareService';
 
 export interface GeneratedPdfResult {
   pdfPath: string;
@@ -119,21 +120,21 @@ export class ExportShareService {
 
   /**
    * Launches the HarmonyOS 5.0+ system share panel for a sandbox PDF or image file.
+   * 与碰一碰分享共用 SharedData 构造（含 thumbnailUri 预览图），分享面板中同样包含“华为分享”附近设备。
    */
   public static async shareSandboxFile(
     context: common.UIAbilityContext,
     sandboxPath: string,
     title: string,
-    isPdf: boolean
+    isPdf: boolean,
+    thumbnailPath?: string
   ): Promise<void> {
-    const uri: string = fileUri.getUriFromPath(sandboxPath);
-    const shareUtd: string = isPdf ? utd.UniformDataType.PDF : utd.UniformDataType.JPEG;
-    const shareData: systemShare.SharedData = new systemShare.SharedData({
-      utd: shareUtd,
-      uri: uri,
-      title: title,
-      label: isPdf ? 'PDF 文档' : '扫描图片'
-    });
+    const payload: KnockSharePayload = {
+      filePath: sandboxPath,
+      isPdf: isPdf,
+      thumbnailPath: thumbnailPath !== undefined ? thumbnailPath : (isPdf ? '' : sandboxPath)
+    };
+    const shareData: systemShare.SharedData = KnockShareService.buildFileSharedData(payload, title);
     const controller: systemShare.ShareController = new systemShare.ShareController(shareData);
     await controller.show(context, {
       previewMode: isPdf ? systemShare.SharePreviewMode.DEFAULT : systemShare.SharePreviewMode.DETAIL,

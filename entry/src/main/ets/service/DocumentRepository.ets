@@ -186,12 +186,35 @@ export class DocumentRepository {
   }
 
   public async updateSettings(next: AppSettings): Promise<void> {
+    const prev: AppSettings = this.settings;
+    const pdfAffected: boolean = prev.pageSize !== next.pageSize ||
+      prev.watermarkText !== next.watermarkText ||
+      prev.includePageNumbers !== next.includePageNumbers;
     this.settings = next;
     if (this.prefs !== null) {
       await this.prefs.put(AppConstants.PREF_KEY_SETTINGS, JSON.stringify(this.settings));
       await this.prefs.flush();
     }
+    if (pdfAffected) {
+      await this.invalidateCachedPdfs();
+    }
     this.bumpSettingsVersion();
+  }
+
+  /** PDF 相关设置（纸张 / 水印 / 页码）变化后，清空各文档缓存的 PDF 路径，分享时会按新设置重新生成。 */
+  private async invalidateCachedPdfs(): Promise<void> {
+    const changed: ScanDocument[] = [];
+    for (let i = 0; i < this.documents.length; i++) {
+      const doc: ScanDocument = this.documents[i];
+      if (doc.pdfPath.length > 0) {
+        doc.pdfPath = '';
+        changed.push(doc);
+      }
+    }
+    if (changed.length > 0) {
+      await this.store.upsertDocuments(changed);
+      this.bumpDocsVersion();
+    }
   }
 
   public queryDocuments(folderId: string, keyword: string, sortMode: SortMode): ScanDocument[] {

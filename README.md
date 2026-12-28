@@ -32,7 +32,12 @@
    - 多页预览（`Swiper`）、缩略图条、调整页序（前移/后移）、加页、重裁剪、删页
    - **多文档合并**：将多份扫描件按勾选顺序拼接为一份新文档并导出 PDF
    - 内置零依赖 **`PdfGenerator`（PDF 1.4）**：直接无损嵌入 JPEG `/DCTDecode` 数据流，自动识别 JPEG 宽高与色彩空间，支持 A4 / Letter / 自适应原图、横竖向自动匹配、页码、ASCII 水印与 UTF-16BE 中文标题元数据——**不依赖大陆专属 PDFKit，全球真机及模拟器均可离线导出**
-7. **深浅色模式 & 响应式断点**
+7. **碰一碰分享 + 分享到其他应用（无需服务器、无需网络）**
+   - 文档详情页 / PDF 预览页可见时注册 `harmonyShare.on('knockShare')`，与对方 HarmonyOS 5+ 手机**顶部轻碰**即可发送 PDF 或当前页图片（蓝牙 / Wi-Fi 直连，本地传输）
+   - 统一分享面板：格式切换（整份 PDF / 当前页图片）、碰一碰引导动效、保存到文件、系统分享面板（微信 / 邮件 / WPS / 华为分享等）
+   - PDF 缓存复用（文档修改后自动失效），打开分享面板时预生成，碰一碰时即时发送；页面隐藏或应用退到后台自动解除监听
+   - 不支持碰一碰的设备自动降级为系统分享面板
+8. **深浅色模式 & 响应式断点**
    - 完整的 `base` 与 `dark` 资源表，跟随系统浅色/深色主题
    - 沉浸式状态栏/导航条安全区适配，手机双列 / 折叠屏三列 / 平板四列自适应网格
 
@@ -63,10 +68,11 @@ SmartScanHarmony/
 │           │   ├── ImageIOService.ets
 │           │   ├── OcrService.ets
 │           │   ├── ExportShareService.ets
+│           │   ├── KnockShareService.ets  # Share Kit 碰一碰分享（harmonyShare，API 12）
 │           │   ├── ConcurrentTasks.ets    # TaskPool @Concurrent 并发任务（像素运算/PDF/目录统计）
 │           │   ├── DocumentStore.ets      # relationalStore(RDB) 持久层
 │           │   └── DocumentRepository.ets
-│           ├── components/            # DocumentCard(@Reusable) / PrivacyAgreementDialog / CropOverlayView / FilterStrip / EmptyStateView
+│           ├── components/            # DocumentCard(@Reusable) / KnockShareCard / PrivacyAgreementDialog / CropOverlayView / FilterStrip / EmptyStateView
 │           └── pages/                 # Navigation + NavPathStack 全部页面
 ├── entry/src/test/LocalUnit.test.ets  # DevEco Studio Hypium 单元测试用例
 └── tests/run_core_tests.mjs           # Linux/Node 端核心算法严格 TS 编译与单测脚本
@@ -92,7 +98,7 @@ node tests/run_core_tests.mjs
 ## 关键 HarmonyOS 5.0 API 兼容性说明
 
 - `compatibleSdkVersion`: `"5.0.0(12)"`、`targetSdkVersion`: `"5.0.0(12)"`、`runtimeOS`: `"HarmonyOS"`。
-- 仅使用 API 12+ 稳定接口（如 `Navigation` + `NavPathStack`、`bindSheet`、`packToData`、`PhotoViewPicker`、`DocumentViewPicker(context)`、`pasteboard.createData`、`systemShare.SharedData`），未调用废弃的 `@ohos.router` 或高于 API 12 的实验接口（如 API 18 `getHostContext` 或 API 26 `DocumentScannerController`）。
+- 仅使用 API 12+ 稳定接口（如 `Navigation` + `NavPathStack`、`bindSheet`、`packToData`、`PhotoViewPicker`、`DocumentViewPicker(context)`、`pasteboard.createData`、`systemShare.SharedData`、`harmonyShare.on/off('knockShare')`、`SharableTarget.share`），碰一碰仅使用 5.0.0(12) 起始接口（未使用 API 15 `reject` / API 20 `updateShareData`），未调用废弃的 `@ohos.router` 或高于 API 12 的实验接口（如 API 18 `getHostContext` 或 API 26 `DocumentScannerController`）。
 
 ## 依据华为开发规范的优化（v1.1）
 

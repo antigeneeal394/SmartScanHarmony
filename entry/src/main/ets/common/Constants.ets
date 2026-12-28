@@ -32,7 +32,7 @@ export class AppConstants {
   public static readonly PREF_KEY_SETTINGS: string = 'settings_json';
   public static readonly PREF_KEY_PRIVACY_VERSION: string = 'privacy_agreed_version';
   /** 隐私政策版本号：政策内容更新时 +1，已同意旧版本的用户会被重新询问。 */
-  public static readonly PRIVACY_POLICY_VERSION: number = 1;
+  public static readonly PRIVACY_POLICY_VERSION: number = 2; // v2：新增碰一碰分享说明
   public static readonly MAX_PROCESSING_SIDE: number = 1800;
   public static readonly THUMBNAIL_MAX_SIDE: number = 480;
   public static readonly DEFAULT_JPEG_QUALITY: number = 88;

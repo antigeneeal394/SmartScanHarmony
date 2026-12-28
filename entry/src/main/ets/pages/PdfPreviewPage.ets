@@ -6,6 +6,8 @@ import { Logger } from '../common/Logger';
 import { PdfPreviewRouteParam, ScanDocument, ScanPage, formatFileSize } from '../model/ScanModels';
 import { DocumentRepository } from '../service/DocumentRepository';
 import { ExportShareService } from '../service/ExportShareService';
+import { KnockSharePayload, KnockShareService } from '../service/KnockShareService';
+import { KnockShareCard } from '../components/KnockShareCard';
 
 /**
  * Generated PDF summary, page thumbnail preview, save-to-public-folder, and Share Kit panel.
@@ -23,9 +25,47 @@ export struct PdfPreviewPage {
     fileSizeBytes: 0
   };
   @State doc: ScanDocument | null = null;
+  @State knockSupported: boolean = false;
+  private knockOwnerId: string = '';
 
   aboutToAppear(): void {
     this.doc = DocumentRepository.getInstance().getDocumentById(this.routeParam.docId);
+    this.knockSupported = KnockShareService.isSupported();
+    this.knockOwnerId = `pdf_${this.routeParam.docId}_${this.routeParam.pdfPath}`;
+  }
+
+  aboutToDisappear(): void {
+    KnockShareService.getInstance().unregister(this.knockOwnerId);
+  }
+
+  /** 页面可见时注册碰一碰：直接发送本页已生成的 PDF。 */
+  private registerKnock(): void {
+    if (!this.knockSupported) {
+      return;
+    }
+    const context = getContext(this) as common.UIAbilityContext;
+    KnockShareService.getInstance().register(context, this.knockOwnerId, this.provideKnockPayload, this.onKnockResult);
+  }
+
+  private provideKnockPayload = async (): Promise<KnockSharePayload | null> => {
+    if (!KnockShareService.fileExists(this.routeParam.pdfPath)) {
+      return null;
+    }
+    return { filePath: this.routeParam.pdfPath, isPdf: true, thumbnailPath: this.getFirstPagePath() };
+  };
+
+  private onKnockResult = (success: boolean): void => {
+    promptAction.showToast({
+      message: success ? $r('app.string.knock_sent_toast') : $r('app.string.knock_failed_toast')
+    });
+  };
+
+  private getFirstPagePath(): string {
+    if (this.doc === null || this.doc.pages.length === 0) {
+      return '';
+    }
+    const first: ScanPage = this.doc.pages[0];
+    return first.processedPath.length > 0 ? first.processedPath : first.originalPath;
   }
 
   private getImageUri(page: ScanPage): string {
@@ -59,11 +99,12 @@ export struct PdfPreviewPage {
         context,
         this.routeParam.pdfPath,
         `${this.routeParam.title}.pdf`,
-        true
+        true,
+        this.getFirstPagePath()
       );
     } catch (err) {
       Logger.warn('PdfPreviewPage', `sharePdf failed: ${JSON.stringify(err)}`);
-      promptAction.showToast({ message: '无法调起系统分享面板' });
+      promptAction.showToast({ message: $r('app.string.share_panel_failed') });
     }
   }
 
@@ -130,6 +171,11 @@ export struct PdfPreviewPage {
             .backgroundColor($r('app.color.surface_card'))
             .border({ width: 0.6, color: $r('app.color.border_subtle') })
 
+            // 碰一碰分享引导：本页可见期间与对方手机顶部轻碰即可发送该 PDF
+            if (this.knockSupported) {
+              KnockShareCard({ supported: true, preparing: false })
+            }
+
             if (this.doc !== null && this.doc.pages.length > 0) {
               Text('页面预览')
                 .fontSize(14)
@@ -165,7 +211,7 @@ export struct PdfPreviewPage {
         .scrollBar(BarState.Off)
 
         Row({ space: 12 }) {
-          Button('保存到文件')
+          Button($r('app.string.save_to_files'))
             .layoutWeight(1)
             .height(48)
             .fontSize(15)
@@ -178,7 +224,7 @@ export struct PdfPreviewPage {
               this.savePdf();
             })
 
-          Button('分享 / 打印')
+          Button($r('app.string.share_to_apps'))
             .layoutWeight(1)
             .height(48)
             .fontSize(15)
@@ -200,5 +246,11 @@ export struct PdfPreviewPage {
       .backgroundColor($r('app.color.surface_page'))
     }
     .hideTitleBar(true)
+    .onShown(() => {
+      this.registerKnock();
+    })
+    .onHidden(() => {
+      KnockShareService.getInstance().unregister(this.knockOwnerId);
+    })
   }
 }
