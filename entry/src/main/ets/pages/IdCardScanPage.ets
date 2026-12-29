@@ -181,6 +181,28 @@ export struct IdCardScanPage {
       })
   }
 
+  private handleBack(): boolean {
+    if (this.isGenerating) {
+      return true;
+    }
+    if (this.frontPath.length === 0 && this.backPath.length === 0) {
+      this.pageStack.pop();
+      return true;
+    }
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      '放弃证件合成？',
+      '已导入的证件照片尚未合成保存，返回后将清空。',
+      '继续编辑',
+      '放弃',
+      true,
+      () => {
+        this.pageStack.pop();
+      }
+    );
+    return true;
+  }
+
   build() {
     NavDestination() {
       Column() {
@@ -197,7 +219,7 @@ export struct IdCardScanPage {
           .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('返回')
           .onClick(() => {
-            this.pageStack.pop();
+            this.handleBack();
           })
 
           Text('证件正反面合成')
@@ -235,12 +257,16 @@ export struct IdCardScanPage {
                 .fontColor($r('app.color.ink_primary'))
                 .width('100%')
 
-              Row({ space: 8 }) {
-                this.filterChip(ScanFilterType.ORIGINAL, '原图')
-                this.filterChip(ScanFilterType.ENHANCED, '增强')
-                this.filterChip(ScanFilterType.BLACK_WHITE, '黑白')
-                this.filterChip(ScanFilterType.GRAYSCALE, '灰度')
+              Scroll() {
+                Row({ space: 8 }) {
+                  this.filterChip(ScanFilterType.ORIGINAL, '原图')
+                  this.filterChip(ScanFilterType.ENHANCED, '增强')
+                  this.filterChip(ScanFilterType.BLACK_WHITE, '黑白')
+                  this.filterChip(ScanFilterType.GRAYSCALE, '灰度')
+                }
               }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
               .width('100%')
 
               Divider().color($r('app.color.border_subtle'))
@@ -271,6 +297,8 @@ export struct IdCardScanPage {
             .backgroundColor($r('app.color.surface_card'))
             .border({ width: 0.6, color: $r('app.color.border_subtle') })
           }
+          .width('100%')
+          .constraintSize({ maxWidth: 840 })
           .padding(16)
         }
         .layoutWeight(1)
@@ -301,5 +329,6 @@ export struct IdCardScanPage {
       .backgroundColor($r('app.color.surface_page'))
     }
     .hideTitleBar(true)
+    .onBackPressed(() => this.handleBack())
   }
 }

@@ -10,6 +10,7 @@ import {
   OcrResultRouteParam,
   PageAnnotateRouteParam,
   PdfPreviewRouteParam,
+  ScanFilterType,
   ScanLaunchMode,
   SmartScanRouteParam,
   defaultScanTitle
@@ -147,7 +148,7 @@ struct Index {
     this.pageStack.pushPathByName(RouteName.SMART_SCAN, param);
   }
 
-  private async importFromGallery(): Promise<void> {
+  private async importFromGallery(initialFilter?: ScanFilterType, titlePrefix: string = '相册导入'): Promise<void> {
     if (this.isPickingGallery) {
       return;
     }
@@ -162,7 +163,8 @@ struct Index {
         imagePaths: paths,
         targetDocId: '',
         editingPageId: '',
-        suggestedTitle: defaultScanTitle('相册导入')
+        suggestedTitle: defaultScanTitle(titlePrefix),
+        initialFilter: initialFilter
       };
       this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
     } catch (err) {
@@ -217,8 +219,11 @@ struct Index {
       this.quickActionItem($r('sys.symbol.camera'), 'AI 拍照扫描', '自动识别纸张边缘、去畸变与多页连拍', $r('app.color.brand_primary'), () => {
         this.openAiScanner(ScanLaunchMode.DOCUMENT);
       })
-      this.quickActionItem($r('sys.symbol.picture'), '从相册导入', '批量选图、四点透视矫正与滤镜微调', $r('app.color.brand_accent'), () => {
+      this.quickActionItem($r('sys.symbol.picture'), '从相册导入', '批量选图、离线 AI 矫正、自动拉直与调色', $r('app.color.brand_accent'), () => {
         this.importFromGallery();
+      })
+      this.quickActionItem($r('sys.symbol.ai_edit'), '试卷去手写', '离线擦除蓝红手写与铅笔迹，还原干净试卷', $r('app.color.brand_primary'), () => {
+        this.importFromGallery(ScanFilterType.REMOVE_HANDWRITING, '试卷去手写');
       })
       this.quickActionItem($r('sys.symbol.person_crop_circle_fill'), '证件 1:1 合成', '身份证正反面拼版至 A4 并支持防盗水印', $r('app.color.badge_id'), () => {
         this.showQuickScanSheet = false;
@@ -279,56 +284,19 @@ struct Index {
     })
   }
 
+  /**
+   * 严格遵循《HarmonyOS 底部页签栏规范》：仅承载 3 个同级一级导航页签（文档 / 工具箱 / 设置），
+   * 对称均分不混入伪动作页签；扫描主操作以标准右下角悬浮按钮（FAB）承载。
+   */
   @Builder
   private bottomNavBar() {
     Row() {
       this.tabItem(0, $r('sys.symbol.folder_fill'), $r('app.string.tab_docs'))
       this.tabItem(1, $r('sys.symbol.square_fill_grid_2x2'), $r('app.string.tab_tools'))
-
-      // Center elevated Scan button
-      Column() {
-        Row() {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(26)
-            .fontColor([Color.White])
-        }
-        .width(56)
-        .height(56)
-        .borderRadius(28)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor($r('app.color.brand_primary'))
-        .shadow({ radius: 14, color: $r('app.color.scan_fab_shadow'), offsetX: 0, offsetY: 6 })
-        .offset({ y: -14 })
-        .clickEffect(AppMotion.CLICK_FAB)
-        .accessibilityText('新建扫描')
-        .onClick(() => {
-          this.showQuickScanSheet = true;
-        })
-      }
-      .width(72)
-      .alignItems(HorizontalAlign.Center)
-
       this.tabItem(2, $r('sys.symbol.gearshape'), $r('app.string.tab_settings'))
-      Column() {
-        SymbolGlyph($r('sys.symbol.camera'))
-          .fontSize(20)
-          .fontColor([$r('app.color.brand_primary')])
-        Text($r('app.string.tab_quick_scan'))
-          .fontSize(11)
-          .fontColor($r('app.color.brand_primary'))
-          .margin({ top: 2 })
-      }
-      .layoutWeight(1)
-      .height('100%')
-      .justifyContent(FlexAlign.Center)
-      .clickEffect(AppMotion.CLICK_BTN)
-      .accessibilityText('快速扫描文档')
-      .onClick(() => {
-        this.openAiScanner(ScanLaunchMode.DOCUMENT);
-      })
     }
     .width('100%')
-    .height(60 + this.bottomInsetVp)
+    .height(58 + this.bottomInsetVp)
     .padding({ bottom: this.bottomInsetVp })
     .backgroundColor($r('app.color.surface_elevated'))
     .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
@@ -374,7 +342,7 @@ struct Index {
           .width('100%')
           .justifyContent(FlexAlign.Center)
         } else {
-          Stack({ alignContent: Alignment.Bottom }) {
+          Stack({ alignContent: Alignment.BottomEnd }) {
             // 使用原生 Tabs 保活三大主页面：切换 Tab 零销毁重建、保留列表滚动位置与解码缓存、原生顺滑切页
             Tabs({ barPosition: BarPosition.End, index: this.currentTab, controller: this.tabsController }) {
               TabContent() {
@@ -402,7 +370,33 @@ struct Index {
             })
             .width('100%')
             .height('100%')
-            .padding({ bottom: 60 + this.bottomInsetVp })
+            .padding({ bottom: 58 + this.bottomInsetVp })
+
+            // 文档首页专属悬浮扫描 FAB（工具箱自带顶部扫描主卡、设置页保持静谧无干扰）
+            if (this.currentTab === 0) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.camera'))
+                  .fontSize(20)
+                  .fontColor([Color.White])
+                Text('扫描')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(Color.White)
+              }
+              .height(52)
+              .padding({ left: 18, right: 20 })
+              .borderRadius(26)
+              .justifyContent(FlexAlign.Center)
+              .backgroundColor($r('app.color.brand_primary'))
+              .shadow({ radius: 14, color: $r('app.color.scan_fab_shadow'), offsetX: 0, offsetY: 6 })
+              .margin({ right: 18, bottom: 72 + this.bottomInsetVp })
+              .clickEffect(AppMotion.CLICK_FAB)
+              .accessibilityText('新建扫描')
+              .transition(AppMotion.panelTransition())
+              .onClick(() => {
+                this.showQuickScanSheet = true;
+              })
+            }
 
             this.bottomNavBar()
           }
@@ -412,6 +406,7 @@ struct Index {
       }
       .width('100%')
       .height('100%')
+      .padding({ left: this.leftInsetVp, right: this.rightInsetVp })
       .backgroundColor($r('app.color.surface_page'))
       .bindSheet($$this.showQuickScanSheet, this.quickScanSheetBuilder(), {
         detents: [SheetSize.FIT_CONTENT],
@@ -421,7 +416,6 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: this.leftInsetVp, right: this.rightInsetVp })
     .backgroundColor($r('app.color.surface_page'))
     .hideTitleBar(true)
     .mode(NavigationMode.Stack)

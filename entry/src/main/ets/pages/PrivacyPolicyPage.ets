@@ -53,6 +53,7 @@ export struct PrivacyPolicyPage {
           }
           .alignItems(HorizontalAlign.Start)
           .width('100%')
+          .constraintSize({ maxWidth: 840 })
           .padding({ left: 20, right: 20, top: 14, bottom: Math.max(24, this.bottomInsetVp + 16) })
         }
         .layoutWeight(1)

@@ -84,8 +84,10 @@ export struct PdfPreviewPage {
   private knockOwnerId: string = '';
   private cachedPaths: Map<PdfCompressionLevel, string> = new Map<PdfCompressionLevel, string>();
   private cachedSizes: Map<PdfCompressionLevel, number> = new Map<PdfCompressionLevel, number>();
+  private disposed: boolean = false;
 
   aboutToAppear(): void {
+    this.disposed = false;
     const repo: DocumentRepository = DocumentRepository.getInstance();
     this.doc = repo.getDocumentById(this.routeParam.docId);
     this.pageSizeText = repo.getSettings().pageSize;
@@ -99,6 +101,7 @@ export struct PdfPreviewPage {
   }
 
   aboutToDisappear(): void {
+    this.disposed = true;
     this.pageVisible = false;
     KnockShareService.getInstance().unregister(this.knockOwnerId);
   }
@@ -170,6 +173,9 @@ export struct PdfPreviewPage {
     try {
       const repo: DocumentRepository = DocumentRepository.getInstance();
       const result: GeneratedPdfResult = await ExportShareService.generateDocumentPdf(this.doc, repo.getSettings(), level);
+      if (this.disposed) {
+        return;
+      }
       this.cachedPaths.set(level, result.pdfPath);
       this.cachedSizes.set(level, result.fileSizeBytes);
       if (this.compression === level) {
@@ -182,9 +188,13 @@ export struct PdfPreviewPage {
       );
     } catch (err) {
       Logger.error('PdfPreviewPage', `recompress failed: ${JSON.stringify(err)}`);
-      UiFeedback.showToast(this.getUIContext(), '压缩生成失败，请重试');
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), '压缩生成失败，请重试');
+      }
     } finally {
-      this.isRebuilding = false;
+      if (!this.disposed) {
+        this.isRebuilding = false;
+      }
     }
   }
 
@@ -436,6 +446,7 @@ export struct PdfPreviewPage {
       .backgroundColor($r('app.color.surface_page'))
     }
     .hideTitleBar(true)
+    .onBackPressed(() => this.isRebuilding)
     .onShown(() => {
       this.pageVisible = true;
       this.registerKnock();

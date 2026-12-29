@@ -658,7 +658,7 @@ export struct DocumentsHomePage {
         .columnsTemplate(this.getGridColumns())
         .columnsGap(12)
         .rowsGap(12)
-        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+        .padding({ left: 16, right: 16, top: 4, bottom: 88 })
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
@@ -687,7 +687,7 @@ export struct DocumentsHomePage {
         .cachedCount(6)
         .layoutWeight(1)
         .width('100%')
-        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+        .padding({ left: 16, right: 16, top: 4, bottom: 88 })
         .scrollBar(BarState.Off)
       }
     }

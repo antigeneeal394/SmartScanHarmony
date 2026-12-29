@@ -18,10 +18,12 @@ import {
   ScanPage,
   SmartScanRouteParam,
   createDefaultCorners,
+  createDefaultTune,
   defaultScanTitle,
   generateId
 } from '../model/ScanModels';
 import { DocumentRepository } from '../service/DocumentRepository';
+import { ImageIOService } from '../service/ImageIOService';
 import { StorageService } from '../service/StorageService';
 
 /**
@@ -96,17 +98,19 @@ export struct SmartScanPage {
       const pages: ScanPage[] = [];
       for (let i = 0; i < uris.length; i++) {
         const localPath: string = await StorageService.copyUriToSandboxAsync(uris[i], `${generateId('scan')}_${i}.jpg`);
+        const dims: number[] = await ImageIOService.getImageDimensions(localPath);
         pages.push({
           id: generateId('pg'),
           originalPath: localPath,
           processedPath: localPath,
-          width: 0,
-          height: 0,
+          width: dims[0],
+          height: dims[1],
           rotation: 0,
           filter: repo.getSettings().defaultFilter,
           corners: createDefaultCorners(),
           ocrText: '',
-          createdAt: Date.now()
+          createdAt: Date.now(),
+          tune: createDefaultTune()
         });
       }
 

@@ -22,6 +22,7 @@ import { StorageService } from '../service/StorageService';
 export struct SettingsPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
+  @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
   @StorageProp(StorageKey.SETTINGS_VERSION) @Watch('loadSettings') settingsVersion: number = 0;
   @StorageProp(StorageKey.DOCS_VERSION) @Watch('refreshStorage') docsVersion: number = 0;
   @State settings: AppSettings = createDefaultSettings();
@@ -247,7 +248,7 @@ export struct SettingsPage {
       .width('100%')
     }
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: 28 })
+    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(24, this.bottomInsetVp + 16) })
   }
 
   build() {
@@ -478,6 +479,8 @@ export struct SettingsPage {
         .backgroundColor($r('app.color.surface_card'))
         .border({ width: 0.6, color: $r('app.color.border_subtle') })
       }
+      .width('100%')
+      .constraintSize({ maxWidth: 840 })
       .padding({ left: 16, right: 16, bottom: 28 })
     }
     .width('100%')

@@ -28,6 +28,7 @@ export struct OcrResultPage {
   @State suggestedTitle: string = '';
   private initTimer: number = -1;
   private disposed: boolean = false;
+  private savedText: string = '';
 
   aboutToAppear(): void {
     // 若已有缓存 OCR 文本直接立即可见；需首次推理时让出首帧确保推页转场满帧不掉帧
@@ -58,6 +59,7 @@ export struct OcrResultPage {
       if (doc !== null) {
         for (let i = 0; i < doc.pages.length; i++) {
           if (doc.pages[i].id === this.routeParam.pageId && doc.pages[i].ocrText.trim().length > 0) {
+            this.savedText = doc.pages[i].ocrText;
             this.applyText(doc.pages[i].ocrText);
             return true;
           }
@@ -113,9 +115,12 @@ export struct OcrResultPage {
         this.routeParam.pageId,
         finalText
       );
+      this.savedText = finalText;
       if (!this.disposed) {
         UiFeedback.showToast(this.getUIContext(), '识别完成并已自动关联到文档');
       }
+    } else {
+      this.savedText = finalText;
     }
   }
 
@@ -139,10 +144,41 @@ export struct OcrResultPage {
         this.routeParam.pageId,
         this.recognizedText
       );
+      this.savedText = this.recognizedText;
       UiFeedback.showToast(this.getUIContext(), '已保存修改，首页可直接搜索此文本');
     } else {
       UiFeedback.showToast(this.getUIContext(), '当前为独立识别模式，可点击下方导出 TXT');
     }
+  }
+
+  private handleBack(): boolean {
+    const hasUnsavedDocEdit: boolean =
+      this.routeParam.docId.length > 0 &&
+      this.routeParam.pageId.length > 0 &&
+      this.recognizedText !== this.savedText;
+    if (!hasUnsavedDocEdit) {
+      this.pageStack.pop();
+      return true;
+    }
+    UiFeedback.showConfirmDialog(
+      this.getUIContext(),
+      '保存校对内容？',
+      '您修改了 OCR 识别文本尚未保存，是否保存后再返回？',
+      '不保存',
+      '保存并返回',
+      false,
+      async () => {
+        await this.saveToDoc();
+        if (!this.disposed) {
+          this.pageStack.pop();
+        }
+      },
+      () => {
+        this.savedText = this.recognizedText;
+        this.pageStack.pop();
+      }
+    );
+    return true;
   }
 
   private async exportTxtFile(): Promise<void> {
@@ -243,7 +279,7 @@ export struct OcrResultPage {
           .clickEffect(AppMotion.CLICK_BTN)
           .accessibilityText('返回')
           .onClick(() => {
-            this.pageStack.pop();
+            this.handleBack();
           })
 
           Text('OCR 文字提取')
@@ -439,5 +475,6 @@ export struct OcrResultPage {
       .backgroundColor($r('app.color.surface_page'))
     }
     .hideTitleBar(true)
+    .onBackPressed(() => this.handleBack())
   }
 }

@@ -107,14 +107,17 @@ export struct DocumentDetailPage {
   private longImagePath: string = '';
   private longImageTask: Promise<string> | null = null;
   private isPicking: boolean = false;
+  private disposed: boolean = false;
 
   aboutToAppear(): void {
+    this.disposed = false;
     this.reloadDoc();
     this.knockOwnerId = `detail_${this.routeParam.docId}`;
     this.knockSupported = KnockShareService.isSupported();
   }
 
   aboutToDisappear(): void {
+    this.disposed = true;
     this.pageVisible = false;
     this.unregisterKnock();
   }
@@ -436,6 +439,9 @@ export struct DocumentDetailPage {
       const title: string = this.doc.title;
       const pageCount: number = this.doc.pages.length;
       const pdfPath: string = await this.ensurePdf(PdfCompressionLevel.HIGH);
+      if (this.disposed) {
+        return;
+      }
       const param: PdfPreviewRouteParam = {
         docId: docId,
         pdfPath: pdfPath,
@@ -446,9 +452,13 @@ export struct DocumentDetailPage {
       this.pageStack.pushPathByName(RouteName.PDF_PREVIEW, param);
     } catch (err) {
       Logger.error('DocumentDetailPage', `exportPdf failed: ${JSON.stringify(err)}`);
-      UiFeedback.showToast(this.getUIContext(), 'PDF 生成失败，请检查页面图片');
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), 'PDF 生成失败，请检查页面图片');
+      }
     } finally {
-      this.isExporting = false;
+      if (!this.disposed) {
+        this.isExporting = false;
+      }
     }
   }
 
@@ -991,16 +1001,16 @@ export struct DocumentDetailPage {
             .layoutWeight(1)
 
             if (this.doc.pages.length > 1) {
-              Column({ space: 4 }) {
+              Column({ space: 6 }) {
                 Row() {
                   SymbolGlyph($r('sys.symbol.chevron_left'))
                     .fontSize(14)
                     .fontColor([this.currentPageIndex > 0 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary')])
                 }
-                .width(32)
-                .height(32)
+                .width(36)
+                .height(36)
                 .justifyContent(FlexAlign.Center)
-                .responseRegion({ x: -4, y: -4, width: 40, height: 40 })
+                .responseRegion({ x: -2, y: -2, width: 40, height: 40 })
                 .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('前移一页')
                 .onClick(() => {
@@ -1012,10 +1022,10 @@ export struct DocumentDetailPage {
                     .fontSize(14)
                     .fontColor([this.currentPageIndex < this.doc.pages.length - 1 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary')])
                 }
-                .width(32)
-                .height(32)
+                .width(36)
+                .height(36)
                 .justifyContent(FlexAlign.Center)
-                .responseRegion({ x: -4, y: -4, width: 40, height: 40 })
+                .responseRegion({ x: -2, y: -2, width: 40, height: 40 })
                 .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('后移一页')
                 .onClick(() => {
@@ -1067,6 +1077,7 @@ export struct DocumentDetailPage {
       })
     }
     .hideTitleBar(true)
+    .onBackPressed(() => this.isExporting)
     .onShown(() => {
       this.pageVisible = true;
       this.registerKnock();
