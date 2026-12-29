@@ -100,7 +100,10 @@ export class BookSplitter {
     let rightPage: RgbaImage = BookSplitter.cropHorizontal(src, splitX, w);
 
     if (brightenSpine) {
-      // 左页书脊在右侧（rightEdge=true），右页书脊在左侧（rightEdge=false）
+      // 左页书脊在右侧（spineOnRight=true），右页书脊在左侧（spineOnRight=false）
+      // 先按柱面展平补偿中缝透视压缩，再做分通道 RGB 书脊阴影消除
+      leftPage = BookSplitter.dewarpSpineCurvature(leftPage, true);
+      rightPage = BookSplitter.dewarpSpineCurvature(rightPage, false);
       leftPage = BookSplitter.liftSpineShadow(leftPage, true);
       rightPage = BookSplitter.liftSpineShadow(rightPage, false);
     }
@@ -108,6 +111,61 @@ export class BookSplitter {
     const finalLeft: RgbaImage = ImageProcessor.applyFilter(leftPage, filter);
     const finalRight: RgbaImage = ImageProcessor.applyFilter(rightPage, filter);
     return [finalLeft, finalRight];
+  }
+
+  /**
+   * 柱面书页弧度展平（Closed-form Cylindrical Spine Dewarp）：
+   * 补偿摊开书页靠近装订中缝处的柱面下陷透视压缩，平滑拉伸内侧被压扁的文字，
+   * 严格双射且保持左右页边距完整不裁切。
+   */
+  public static dewarpSpineCurvature(
+    page: RgbaImage,
+    spineOnRight: boolean,
+    strength: number = 0.24
+  ): RgbaImage {
+    const w: number = page.width;
+    const h: number = page.height;
+    const alpha: number = Math.max(0, Math.min(0.45, strength));
+    if (w < 24 || h < 8 || alpha < 0.01) {
+      return page;
+    }
+
+    const tau: number = 0.14;
+    const normDenom: number = 1.0 - alpha * tau * (1.0 - Math.exp(-1.0 / tau));
+    const xMap: Float32Array = new Float32Array(w);
+    const maxX: number = w - 1;
+
+    for (let x = 0; x < w; x++) {
+      // t = 0 在书脊处，t = 1 在外侧页边
+      const t: number = spineOnRight ? (maxX - x) / maxX : x / maxX;
+      const s: number = (t - alpha * tau * (1.0 - Math.exp(-t / tau))) / normDenom;
+      const srcT: number = Math.max(0, Math.min(1, s));
+      xMap[x] = spineOnRight ? maxX * (1.0 - srcT) : maxX * srcT;
+    }
+
+    const src: Uint8ClampedArray = page.data;
+    const out: Uint8ClampedArray = new Uint8ClampedArray(src.length);
+
+    for (let y = 0; y < h; y++) {
+      const rowBase: number = y * w;
+      for (let x = 0; x < w; x++) {
+        const sx: number = xMap[x];
+        const x0: number = Math.floor(sx);
+        const x1: number = Math.min(maxX, x0 + 1);
+        const dx: number = sx - x0;
+        const w0: number = 1.0 - dx;
+        const i0: number = (rowBase + x0) * 4;
+        const i1: number = (rowBase + x1) * 4;
+        const oi: number = (rowBase + x) * 4;
+
+        out[oi] = ImageProcessor.clampByte(src[i0] * w0 + src[i1] * dx);
+        out[oi + 1] = ImageProcessor.clampByte(src[i0 + 1] * w0 + src[i1 + 1] * dx);
+        out[oi + 2] = ImageProcessor.clampByte(src[i0 + 2] * w0 + src[i1 + 2] * dx);
+        out[oi + 3] = 255;
+      }
+    }
+
+    return { data: out, width: w, height: h };
   }
 
   private static cropHorizontal(src: RgbaImage, xStart: number, xEnd: number): RgbaImage {
@@ -128,57 +186,112 @@ export class BookSplitter {
   }
 
   /**
-   * 书脊阴影柔和补偿：比较页中干净区域与靠近书脊 14% 区域各列的亮底色（80% 分位），
-   * 用平滑除法增益消除装订弯曲处的暗带而不漂白文字。
+   * 分通道 RGB 书脊阴影柔和补偿：
+   * 采样页中平坦区域（距书脊 18%~26%）作为参考纸色 RGB，对靠近书脊 18% 区域逐列提取 82% 分位纸色，
+   * 经高斯平滑后分通道除法提亮并按余弦包络无痕过渡，同时消除暗带与褐灰偏色。
    */
   private static liftSpineShadow(page: RgbaImage, spineOnRight: boolean): RgbaImage {
     const w: number = page.width;
     const h: number = page.height;
-    const bandW: number = Math.max(4, Math.floor(w * 0.14));
+    const bandW: number = Math.max(6, Math.floor(w * 0.18));
     if (bandW >= w) {
       return page;
     }
 
     const data: Uint8ClampedArray = page.data;
-    const refX: number = spineOnRight ? Math.max(0, w - bandW - 2) : Math.min(w - 1, bandW + 2);
-    const refBright: number = BookSplitter.columnPaperBrightness(data, w, h, refX);
-    if (refBright < 40) {
+    // 取书脊带外侧 3 列均值作为稳定平坦纸色参考 RGB
+    let refR: number = 0;
+    let refG: number = 0;
+    let refB: number = 0;
+    const refOffsets: number[] = [bandW + 2, Math.min(w - 1, bandW + Math.max(4, Math.floor(w * 0.04))),
+      Math.min(w - 1, bandW + Math.max(6, Math.floor(w * 0.08)))];
+    for (let i = 0; i < refOffsets.length; i++) {
+      const rx: number = spineOnRight ? Math.max(0, w - 1 - refOffsets[i]) : Math.min(w - 1, refOffsets[i]);
+      const rgb: number[] = BookSplitter.columnPaperRgb(data, w, h, rx);
+      refR += rgb[0];
+      refG += rgb[1];
+      refB += rgb[2];
+    }
+    refR /= refOffsets.length;
+    refG /= refOffsets.length;
+    refB /= refOffsets.length;
+    if (0.299 * refR + 0.587 * refG + 0.114 * refB < 40) {
       return page;
     }
+
+    const colR: Float32Array = new Float32Array(bandW);
+    const colG: Float32Array = new Float32Array(bandW);
+    const colB: Float32Array = new Float32Array(bandW);
+    for (let offset = 0; offset < bandW; offset++) {
+      const x: number = spineOnRight ? (w - 1 - offset) : offset;
+      const rgb: number[] = BookSplitter.columnPaperRgb(data, w, h, x);
+      colR[offset] = rgb[0];
+      colG[offset] = rgb[1];
+      colB[offset] = rgb[2];
+    }
+
+    // 5-tap 高斯平滑列曲线，避免文字稀疏列引起的竖条纹
+    const smR: Float32Array = BookSplitter.smoothProfile(colR);
+    const smG: Float32Array = BookSplitter.smoothProfile(colG);
+    const smB: Float32Array = BookSplitter.smoothProfile(colB);
 
     const out: Uint8ClampedArray = new Uint8ClampedArray(data);
     for (let offset = 0; offset < bandW; offset++) {
       const x: number = spineOnRight ? (w - 1 - offset) : offset;
-      const colBright: number = BookSplitter.columnPaperBrightness(data, w, h, x);
-      if (colBright <= 15 || colBright >= refBright) {
+      // 余弦平滑衰减：书脊处 100% 补偿，带边缘平滑归 0 无接缝
+      const blend: number = 0.5 * (1.0 + Math.cos((offset / bandW) * Math.PI));
+      const rawGR: number = smR[offset] > 18 && smR[offset] < refR ? Math.min(2.2, refR / smR[offset]) : 1.0;
+      const rawGG: number = smG[offset] > 18 && smG[offset] < refG ? Math.min(2.2, refG / smG[offset]) : 1.0;
+      const rawGB: number = smB[offset] > 18 && smB[offset] < refB ? Math.min(2.2, refB / smB[offset]) : 1.0;
+
+      const gR: number = 1.0 + (rawGR - 1.0) * blend;
+      const gG: number = 1.0 + (rawGG - 1.0) * blend;
+      const gB: number = 1.0 + (rawGB - 1.0) * blend;
+      if (gR <= 1.01 && gG <= 1.01 && gB <= 1.01) {
         continue;
       }
-      // 距离书脊越近补偿越明显，增益上限 1.65 防止放大噪声
-      const falloff: number = 1.0 - offset / bandW;
-      const rawGain: number = Math.min(1.65, refBright / colBright);
-      const gain: number = 1.0 + (rawGain - 1.0) * (0.35 + 0.65 * falloff);
 
       for (let y = 0; y < h; y++) {
         const idx: number = (y * w + x) * 4;
-        out[idx] = ImageProcessor.clampByte(out[idx] * gain);
-        out[idx + 1] = ImageProcessor.clampByte(out[idx + 1] * gain);
-        out[idx + 2] = ImageProcessor.clampByte(out[idx + 2] * gain);
+        out[idx] = ImageProcessor.clampByte(out[idx] * gR);
+        out[idx + 1] = ImageProcessor.clampByte(out[idx + 1] * gG);
+        out[idx + 2] = ImageProcessor.clampByte(out[idx + 2] * gB);
       }
     }
     return { data: out, width: w, height: h };
   }
 
-  private static columnPaperBrightness(data: Uint8ClampedArray, w: number, h: number, x: number): number {
+  private static smoothProfile(arr: Float32Array): Float32Array {
+    const n: number = arr.length;
+    const out: Float32Array = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const i0: number = Math.max(0, i - 2);
+      const i1: number = Math.max(0, i - 1);
+      const i3: number = Math.min(n - 1, i + 1);
+      const i4: number = Math.min(n - 1, i + 2);
+      out[i] = (arr[i0] + arr[i1] * 4 + arr[i] * 6 + arr[i3] * 4 + arr[i4]) / 16;
+    }
+    return out;
+  }
+
+  private static columnPaperRgb(data: Uint8ClampedArray, w: number, h: number, x: number): number[] {
     const step: number = Math.max(1, Math.floor(h / 48));
-    const samples: number[] = [];
+    const rs: number[] = [];
+    const gs: number[] = [];
+    const bs: number[] = [];
     for (let y = 0; y < h; y += step) {
       const idx: number = (y * w + x) * 4;
-      samples.push(0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]);
+      rs.push(data[idx]);
+      gs.push(data[idx + 1]);
+      bs.push(data[idx + 2]);
     }
-    if (samples.length === 0) {
-      return 240;
+    if (rs.length === 0) {
+      return [240, 240, 240];
     }
-    samples.sort((a: number, b: number) => a - b);
-    return samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.8))];
+    rs.sort((a: number, b: number) => a - b);
+    gs.sort((a: number, b: number) => a - b);
+    bs.sort((a: number, b: number) => a - b);
+    const k: number = Math.min(rs.length - 1, Math.floor(rs.length * 0.82));
+    return [rs[k], gs[k], bs[k]];
   }
 }

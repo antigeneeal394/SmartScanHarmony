@@ -4,7 +4,9 @@ export enum ScanFilterType {
   BLACK_WHITE = 'black_white',
   GRAYSCALE = 'grayscale',
   DE_SHADOW = 'de_shadow',
-  INK_SAVER = 'ink_saver'
+  INK_SAVER = 'ink_saver',
+  REMOVE_HANDWRITING = 'remove_handwriting',
+  WHITEBOARD = 'whiteboard'
 }
 
 export enum PdfPageSize {
@@ -152,6 +154,8 @@ export interface CropEnhanceRouteParam {
   targetDocId: string;
   editingPageId: string;
   suggestedTitle: string;
+  /** 可选：预选滤镜模式（如从工具箱一键进入「试卷去手写」或「白板/PPT」）。 */
+  initialFilter?: ScanFilterType;
 }
 
 export interface DocumentDetailRouteParam {
@@ -288,9 +292,11 @@ export function createDefaultSettings(): AppSettings {
 }
 
 export const FILTER_PRESETS: FilterPresetMeta[] = [
-  { id: ScanFilterType.ENHANCED, label: '增强锐化', shortDesc: '提亮底色并强化文字' },
-  { id: ScanFilterType.BLACK_WHITE, label: '黑白文档', shortDesc: '高对比二值化扫描' },
-  { id: ScanFilterType.DE_SHADOW, label: '去阴影', shortDesc: '消除折痕与光照阴影' },
+  { id: ScanFilterType.ENHANCED, label: '智能增强', shortDesc: '去黄提亮并锐化文字' },
+  { id: ScanFilterType.DE_SHADOW, label: '去阴影', shortDesc: '消除折痕与复杂光影' },
+  { id: ScanFilterType.REMOVE_HANDWRITING, label: '去手写', shortDesc: '擦蓝红笔迹还原试卷' },
+  { id: ScanFilterType.WHITEBOARD, label: '白板/PPT', shortDesc: '去反光强白底艳彩' },
+  { id: ScanFilterType.BLACK_WHITE, label: '高清黑白', shortDesc: 'Sauvola 自适应锐利黑白' },
   { id: ScanFilterType.GRAYSCALE, label: '灰度', shortDesc: '柔和灰阶层次保留' },
   { id: ScanFilterType.INK_SAVER, label: '省墨打印', shortDesc: '纯白背景降低墨耗' },
   { id: ScanFilterType.ORIGINAL, label: '原图', shortDesc: '保留拍摄原始色彩' }

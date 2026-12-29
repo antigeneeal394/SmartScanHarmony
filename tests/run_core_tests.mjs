@@ -711,4 +711,265 @@ test('ImageProcessor offline one-tap AI auto-enhance produces optimal multi-axis
     `expected reduced yellow cast vs raw 67, got R-B=${enhanced.data[p] - enhanced.data[p + 2]}`);
 });
 
+test('EdgeDetector 4-side line intersection recovers true sharp corner despite curled/occluded top-right corner', () => {
+  const w = 180;
+  const h = 220;
+  const data = new Uint8ClampedArray(w * h * 4);
+  // True sharp paper rectangle is x in [30..150] (0.167..0.833), y in [30..190] (0.136..0.864),
+  // BUT the top-right corner (x > 130 && y < 50) is chamfered/occluded by a dark thumb!
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const inRect = x >= 30 && x <= 150 && y >= 30 && y <= 190;
+      const inThumbCut = (x - 130) + (50 - y) > 12; // cuts off a 20px triangle from top-right corner
+      const isPaper = inRect && !inThumbCut;
+      const v = isPaper ? 245 : 40;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  const q = EdgeDetector.detectCorners(data, w, h);
+  // Top-right corner must snap back to true intersection ~(150/180=0.833, 30/220=0.136), NOT the cut corner (~0.72, 0.22)!
+  assert.ok(Math.abs(q.topRight.x - 150 / w) < 0.04, `TR.x=${q.topRight.x} expected ~${(150 / w).toFixed(3)}`);
+  assert.ok(Math.abs(q.topRight.y - 30 / h) < 0.04, `TR.y=${q.topRight.y} expected ~${(30 / h).toFixed(3)}`);
+  assert.ok(EdgeDetector.isConvexQuad(q));
+});
+
+test('ImageProcessor Zhang 3D aspect recovery restores true A4 ratio on 35-deg oblique shot + bicubic sharpness', () => {
+  // Exact 3D projection of A4 (210x297, aspect=0.7071) tilted 35 deg around X-axis at Z0=500, f=1000 on 1000x1000 frame
+  const corners = {
+    topLeft: { x: (500 - 179.43) / 1000, y: (500 - 207.87) / 1000 },
+    topRight: { x: (500 + 179.43) / 1000, y: (500 - 207.87) / 1000 },
+    bottomRight: { x: (500 + 253.12) / 1000, y: (500 + 293.24) / 1000 },
+    bottomLeft: { x: (500 - 253.12) / 1000, y: (500 + 293.24) / 1000 }
+  };
+  const ratio = ImageProcessor.estimatePerspectiveAspectRatio(1000, 1000, corners);
+  // Naive edge ratio is ~1.000 (41% wrong!), whereas Zhang recovery must be within 3% of 210/297 = 0.7071
+  assert.ok(Math.abs(ratio - 210 / 297) < 0.025, `expected A4 ratio ~0.707, got ${ratio}`);
+  const [outW, outH] = ImageProcessor.estimateOutputSize(1000, 1000, corners, 1000);
+  assert.ok(Math.abs(outW / outH - 210 / 297) < 0.03, `output dims ${outW}x${outH} ratio off A4`);
+});
+
+test('ImageProcessor 2D morphological RGB de-shadow removes uneven warm/cool casts with zero bold-header halo', () => {
+  const w = 140;
+  const h = 140;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      // Left half: cool blue window shadow (140, 155, 178); Right half: warm yellow tungsten (235, 200, 140)
+      const t = x / (w - 1);
+      const bgR = Math.round(140 * (1 - t) + 235 * t);
+      const bgG = Math.round(155 * (1 - t) + 200 * t);
+      const bgB = Math.round(178 * (1 - t) + 140 * t);
+      // Solid bold black header/logo block (14x14) at center
+      const inBoldLogo = x >= 63 && x <= 76 && y >= 63 && y <= 76;
+      if (inBoldLogo) {
+        data[i] = 20;
+        data[i + 1] = 20;
+        data[i + 2] = 22;
+      } else {
+        data[i] = bgR;
+        data[i + 1] = bgG;
+        data[i + 2] = bgB;
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const out = ImageProcessor.applyFilter({ data, width: w, height: h }, ScanFilterType.DE_SHADOW);
+  // Both cool-shadow left paper and warm-yellow right paper normalize to neutral bright white
+  const leftP = (70 * w + 16) * 4;
+  const rightP = (70 * w + 124) * 4;
+  assert.ok(out.data[leftP] > 235 && Math.abs(out.data[leftP] - out.data[leftP + 2]) < 12,
+    `left cool shadow should neutralize: rgb(${out.data[leftP]},${out.data[leftP + 1]},${out.data[leftP + 2]})`);
+  assert.ok(out.data[rightP] > 235 && Math.abs(out.data[rightP] - out.data[rightP + 2]) < 12,
+    `right warm cast should neutralize: rgb(${out.data[rightP]},${out.data[rightP + 1]},${out.data[rightP + 2]})`);
+  // Paper right next to bold logo (x=60, y=70) vs far paper (x=30, y=70) must show zero halo drop/glow
+  const nearLogo = (70 * w + 60) * 4;
+  assert.ok(out.data[nearLogo] > 240, `paper beside bold logo should stay bright white, got ${out.data[nearLogo]}`);
+  // Bold logo center must remain solid dark black (no hollowing)
+  const logoCenter = (70 * w + 70) * 4;
+  assert.ok(out.data[logoCenter] < 70, `bold logo center must stay dark, got ${out.data[logoCenter]}`);
+});
+
+test('ImageProcessor Sauvola B&W keeps giant bold block solid while eliminating isolated pepper speckles', () => {
+  const w = 120;
+  const h = 120;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const inBoldTitle = x >= 20 && x <= 56 && y >= 20 && y <= 56;
+      const isPepperDot = (x === 90 && y === 90) || (x === 100 && y === 40);
+      const v = inBoldTitle ? 25 : (isPepperDot ? 40 : 238);
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  const bw = ImageProcessor.applyFilter({ data, width: w, height: h }, ScanFilterType.BLACK_WHITE);
+  // Center of 37x37 solid bold block MUST stay solid dark ink (18), NOT hollowed white
+  assert.equal(bw.data[(38 * w + 38) * 4], 18, 'bold block center must not hollow out');
+  // Isolated 1px pepper speckles MUST be suppressed to white (255)
+  assert.equal(bw.data[(90 * w + 90) * 4], 255, 'isolated 1px speckle must be despeckled');
+  assert.equal(bw.data[(40 * w + 100) * 4], 255, 'isolated 1px speckle must be despeckled');
+});
+
+test('ImageProcessor REMOVE_HANDWRITING erases blue/red pen & faint pencil while preserving black printed text', () => {
+  const w = 120;
+  const h = 120;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const inPrintedText = x >= 16 && x <= 104 && y >= 24 && y <= 28;
+      const inBluePen = x >= 16 && x <= 104 && y >= 50 && y <= 54;
+      const inRedPen = x >= 16 && x <= 104 && y >= 74 && y <= 78;
+      const inFaintPencil = x >= 16 && x <= 104 && y >= 96 && y <= 99;
+      if (inPrintedText) {
+        data[i] = 26;
+        data[i + 1] = 28;
+        data[i + 2] = 30;
+      } else if (inBluePen) {
+        data[i] = 35;
+        data[i + 1] = 88;
+        data[i + 2] = 205;
+      } else if (inRedPen) {
+        data[i] = 215;
+        data[i + 1] = 44;
+        data[i + 2] = 40;
+      } else if (inFaintPencil) {
+        data[i] = 175;
+        data[i + 1] = 174;
+        data[i + 2] = 172;
+      } else {
+        // Slightly warm exam paper
+        data[i] = 236;
+        data[i + 1] = 230;
+        data[i + 2] = 216;
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const clean = ImageProcessor.applyFilter({ data, width: w, height: h }, ScanFilterType.REMOVE_HANDWRITING);
+  const printedPx = clean.data[(26 * w + 60) * 4];
+  const bluePx = clean.data[(52 * w + 60) * 4];
+  const redPx = clean.data[(76 * w + 60) * 4];
+  const pencilPx = clean.data[(97 * w + 60) * 4];
+  assert.ok(printedPx < 55, `black printed text must stay dark & crisp, got ${printedPx}`);
+  assert.ok(bluePx > 245, `blue pen handwriting must be erased to white, got ${bluePx}`);
+  assert.ok(redPx > 245, `red grading pen must be erased to white, got ${redPx}`);
+  assert.ok(pencilPx > 245, `faint gray pencil mark must be erased to white, got ${pencilPx}`);
+});
+
+test('ImageProcessor WHITEBOARD removes glossy gray board cast and boosts dry-erase marker colors', () => {
+  const w = 120;
+  const h = 120;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const inBlueMarker = x >= 20 && x <= 90 && y >= 48 && y <= 53;
+      const inRedMarker = x >= 20 && x <= 90 && y >= 78 && y <= 83;
+      if (inBlueMarker) {
+        data[i] = 95;
+        data[i + 1] = 125;
+        data[i + 2] = 195;
+      } else if (inRedMarker) {
+        data[i] = 195;
+        data[i + 1] = 95;
+        data[i + 2] = 92;
+      } else {
+        // Uneven glossy whiteboard gray (175..215)
+        const v = Math.round(175 + (x / w) * 40);
+        data[i] = v;
+        data[i + 1] = v;
+        data[i + 2] = v + 4;
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const wb = ImageProcessor.applyFilter({ data, width: w, height: h }, ScanFilterType.WHITEBOARD);
+  // Whiteboard background snaps to pure white
+  const bgIdx = (20 * w + 20) * 4;
+  assert.equal(wb.data[bgIdx], 255);
+  assert.equal(wb.data[bgIdx + 1], 255);
+  assert.equal(wb.data[bgIdx + 2], 255);
+  // Blue marker becomes deeply saturated blue, red marker becomes vivid red
+  const blueIdx = (50 * w + 55) * 4;
+  assert.ok(wb.data[blueIdx + 2] > wb.data[blueIdx] + 80,
+    `blue marker must be vivid blue, got rgb(${wb.data[blueIdx]},${wb.data[blueIdx + 1]},${wb.data[blueIdx + 2]})`);
+  const redIdx = (80 * w + 55) * 4;
+  assert.ok(wb.data[redIdx] > wb.data[redIdx + 1] + 80,
+    `red marker must be vivid red, got rgb(${wb.data[redIdx]},${wb.data[redIdx + 1]},${wb.data[redIdx + 2]})`);
+});
+
+test('BookSplitter RGB spine normalization neutralizes brownish spine cast and cylindrical dewarp widens inner margin', () => {
+  const w = 160;
+  const h = 80;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      // Right-hand page with brownish shadow near left spine (x < 22) and a 10px inner word block at x=4..13
+      const inBar = x >= 4 && x <= 13 && y >= 25 && y <= 55;
+      if (inBar) {
+        data[idx] = 30;
+        data[idx + 1] = 30;
+        data[idx + 2] = 30;
+      } else if (x < 22) {
+        const f = x / 22;
+        data[idx] = Math.round(145 + f * 95);
+        data[idx + 1] = Math.round(125 + f * 115);
+        data[idx + 2] = Math.round(98 + f * 142);
+      } else {
+        data[idx] = 240;
+        data[idx + 1] = 240;
+        data[idx + 2] = 240;
+      }
+      data[idx + 3] = 255;
+    }
+  }
+  const page = { data, width: w, height: h };
+  // Cylindrical dewarp widens the compressed inner word block (originally 10px wide) near x=0
+  const dewarped = BookSplitter.dewarpSpineCurvature(page, false, 0.28);
+  let origBarW = 0;
+  let newBarW = 0;
+  for (let x = 0; x < 36; x++) {
+    if (page.data[(40 * w + x) * 4] < 80) origBarW++;
+    if (dewarped.data[(40 * w + x) * 4] < 80) newBarW++;
+  }
+  assert.ok(newBarW > origBarW, `expected cylindrical dewarp to widen inner bar from ${origBarW}px, got ${newBarW}px`);
+
+  // Full splitSpread neutralizes brownish spine tint on right page
+  const spreadW = 320;
+  const spreadData = new Uint8ClampedArray(spreadW * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < spreadW; x++) {
+      const idx = (y * spreadW + x) * 4;
+      const d = Math.abs(x - 160);
+      if (d < 22) {
+        const f = d / 22;
+        spreadData[idx] = Math.round(145 + f * 95);
+        spreadData[idx + 1] = Math.round(125 + f * 115);
+        spreadData[idx + 2] = Math.round(98 + f * 142);
+      } else {
+        spreadData[idx] = 240;
+        spreadData[idx + 1] = 240;
+        spreadData[idx + 2] = 240;
+      }
+      spreadData[idx + 3] = 255;
+    }
+  }
+  const [, rightOut] = BookSplitter.splitSpread({ data: spreadData, width: spreadW, height: h }, 0.5, ScanFilterType.ORIGINAL, true);
+  const spIdx = (40 * rightOut.width + 2) * 4;
+  assert.ok(rightOut.data[spIdx] > 210 && rightOut.data[spIdx + 2] > 195,
+    `brownish spine should brighten cleanly per-channel, got rgb(${rightOut.data[spIdx]},${rightOut.data[spIdx + 1]},${rightOut.data[spIdx + 2]})`);
+  assert.ok(Math.abs(rightOut.data[spIdx] - rightOut.data[spIdx + 2]) < 24,
+    `brownish R-B cast (was 47) should neutralize, got R-B=${rightOut.data[spIdx] - rightOut.data[spIdx + 2]}`);
+});
+
 console.log(`\nALL ${passed} CORE ENGINE TESTS PASSED (strict TypeScript + runtime verified).`);

@@ -5,6 +5,7 @@ import {
   DocumentDetailRouteParam,
   OcrResultRouteParam,
   ScanDocument,
+  ScanFilterType,
   ScanLaunchMode,
   SmartScanRouteParam,
   defaultScanTitle
@@ -37,7 +38,7 @@ export struct ToolboxPage {
     this.pageStack.pushPathByName(RouteName.SMART_SCAN, param);
   }
 
-  private async importAndCrop(): Promise<void> {
+  private async importAndCrop(initialFilter?: ScanFilterType, titlePrefix: string = '图片扫描'): Promise<void> {
     if (this.isPicking) {
       return;
     }
@@ -51,7 +52,8 @@ export struct ToolboxPage {
         imagePaths: paths,
         targetDocId: '',
         editingPageId: '',
-        suggestedTitle: defaultScanTitle('图片扫描')
+        suggestedTitle: defaultScanTitle(titlePrefix),
+        initialFilter: initialFilter
       };
       this.pageStack.pushPathByName(RouteName.CROP_ENHANCE, param);
     } catch (err) {
@@ -421,39 +423,76 @@ export struct ToolboxPage {
           .fontColor($r('app.color.ink_primary'))
           .width('100%')
 
-        Row({ space: 12 }) {
-          Column() {
-            this.toolCard(
-              $r('sys.symbol.rectangle_split_2x1'),
-              $r('app.color.brand_primary'),
-              '书页对开拆分',
-              '拍摊开书页自动找中缝，一键拆成左右两页',
-              $r('app.color.tint_green'),
-              '书籍',
-              () => {
-                this.importForBookSplit();
-              }
-            )
-          }
-          .layoutWeight(1)
+        Column({ space: 12 }) {
+          Row({ space: 12 }) {
+            Column() {
+              this.toolCard(
+                $r('sys.symbol.ai_edit'),
+                $r('app.color.brand_accent'),
+                '试卷去手写',
+                '离线擦除蓝红手写与铅笔迹，一键还原干净试卷',
+                $r('app.color.tint_blue'),
+                '热门',
+                () => {
+                  this.importAndCrop(ScanFilterType.REMOVE_HANDWRITING, '试卷去手写');
+                }
+              )
+            }
+            .layoutWeight(1)
 
-          Column() {
-            this.toolCard(
-              $r('sys.symbol.plus_square_on_square'),
-              $r('app.color.badge_pdf'),
-              '多文档合并',
-              '将多份已扫描文档按勾选顺序拼接为一份新文档',
-              $r('app.color.tint_red'),
-              '合并',
-              () => {
-                this.openMergePicker();
-              }
-            )
+            Column() {
+              this.toolCard(
+                $r('sys.symbol.rectangle_split_3x1'),
+                $r('app.color.badge_sheet'),
+                '白板/PPT 矫正',
+                '去除投影与白板反光，强化彩笔字迹与图表色彩',
+                $r('app.color.tint_orange'),
+                '离线',
+                () => {
+                  this.importAndCrop(ScanFilterType.WHITEBOARD, '白板PPT');
+                }
+              )
+            }
+            .layoutWeight(1)
           }
-          .layoutWeight(1)
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+
+          Row({ space: 12 }) {
+            Column() {
+              this.toolCard(
+                $r('sys.symbol.rectangle_split_2x1'),
+                $r('app.color.brand_primary'),
+                '书页对开拆分',
+                '拍摊开书页自动找中缝，柱面展平并去书脊阴影',
+                $r('app.color.tint_green'),
+                '书籍',
+                () => {
+                  this.importForBookSplit();
+                }
+              )
+            }
+            .layoutWeight(1)
+
+            Column() {
+              this.toolCard(
+                $r('sys.symbol.plus_square_on_square'),
+                $r('app.color.badge_pdf'),
+                '多文档合并',
+                '将多份已扫描文档按勾选顺序拼接为一份新文档',
+                $r('app.color.tint_red'),
+                '合并',
+                () => {
+                  this.openMergePicker();
+                }
+              )
+            }
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
         }
         .width('100%')
-        .alignItems(VerticalAlign.Top)
       }
       .padding({ left: 16, right: 16, bottom: 28 })
     }

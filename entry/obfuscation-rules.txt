@@ -85,3 +85,4 @@ warmth
 saturation
 sharpness
 fineAngle
+initialFilter

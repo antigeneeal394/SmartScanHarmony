@@ -19,6 +19,7 @@ import {
   isDefaultTune
 } from '../model/ScanModels';
 import { RgbaImage } from '../core/ImageProcessor';
+import { EdgeDetector } from '../core/EdgeDetector';
 import { DocumentRepository } from '../service/DocumentRepository';
 import { ImageIOService } from '../service/ImageIOService';
 import { CropOverlayView } from '../components/CropOverlayView';
@@ -42,11 +43,11 @@ const TUNE_TAB_SHARPNESS: number = 4;
 const TUNE_TAB_ANGLE: number = 5;
 
 /**
- * Interactive offline AI document editor:
- * - Step 0: 3-stage offline AI 4-point edge detection, manual perspective handles, 90° rotation
- * - Step 1: 6 white-balanced scan filters, one-tap offline AI Optimize (auto-deskew + brighten + de-yellow),
- *           6-axis color & straighten tuning (brightness/contrast/warmth/saturation/sharpness/fineAngle),
- *           and press-and-hold original comparison.
+ * Interactive offline AI document editor (CamScanner-parity):
+ * - Step 0: 3-stage offline AI edge detection + 4-side line-intersection refinement,
+ *           8-handle crop overlay with real-time 2.5x corner magnifier loupe & convexity guard
+ * - Step 1: 8 offline modes (incl. Remove Handwriting & Whiteboard/PPT), one-tap offline AI Optimize,
+ *           6-axis color & straighten tuning, and press-and-hold original comparison.
  */
 @Component
 export struct CropEnhancePage {
@@ -71,6 +72,9 @@ export struct CropEnhancePage {
   /** 预览源图内存缓存：同一页切换滤镜、调色与拉直时跳过磁盘 JPEG 解码，交互丝滑无卡顿。 */
   private cachedPreviewPath: string = '';
   private cachedPreviewSrc: RgbaImage | null = null;
+  /** 裁剪放大镜轻量 PixelMap（非 @State，避免 ArkUI V1 代理拷贝原生对象；切页/离页时立即 release）。 */
+  private loupePixelMap: image.PixelMap | null = null;
+  private loupeSeq: number = 0;
   /** 递增序号：快速连点滤镜/拖动滑块时自动丢弃旧任务结果，杜绝画面回跳与 PixelMap 泄漏。 */
   private previewSeq: number = 0;
   @State draftCount: number = 0;
@@ -92,6 +96,8 @@ export struct CropEnhancePage {
   @State comparingOriginal: boolean = false;
   @State activeImgW: number = 1000;
   @State activeImgH: number = 1400;
+  @State loupePixelW: number = 0;
+  @State loupePixelH: number = 0;
   @State previewPixelMap: image.PixelMap | null = null;
   @State isBusy: boolean = false;
   @State busyMessage: string = '';
@@ -99,16 +105,18 @@ export struct CropEnhancePage {
   aboutToAppear(): void {
     this.disposed = false;
     this.setupInitialDraftList();
-    // 延迟至页面推入动效首帧绘制后再启动边缘检测，确保推页过程 120fps 顺滑
+    // 延迟至页面推入动效首帧绘制后再启动边缘检测与放大镜解码，确保推页过程 120fps 顺滑
     this.initTimer = setTimeout(() => {
       this.initTimer = -1;
       this.detectInitialDrafts();
+      this.loadLoupeForCurrent();
     }, 80);
   }
 
   aboutToDisappear(): void {
     this.disposed = true;
     this.previewSeq++;
+    this.loupeSeq++;
     if (this.tuneTimer !== -1) {
       clearTimeout(this.tuneTimer);
       this.tuneTimer = -1;
@@ -120,6 +128,7 @@ export struct CropEnhancePage {
     this.cachedPreviewSrc = null;
     this.cachedPreviewPath = '';
     this.releasePreview();
+    this.releaseLoupe();
   }
 
   private releasePreview(): void {
@@ -128,6 +137,47 @@ export struct CropEnhancePage {
         Logger.warn('CropEnhancePage', `releasePreview failed: ${err.message}`);
       });
       this.previewPixelMap = null;
+    }
+  }
+
+  private releaseLoupe(): void {
+    if (this.loupePixelMap !== null) {
+      this.loupePixelMap.release().catch((err: Error) => {
+        Logger.warn('CropEnhancePage', `releaseLoupe failed: ${err.message}`);
+      });
+      this.loupePixelMap = null;
+    }
+    this.loupePixelW = 0;
+    this.loupePixelH = 0;
+  }
+
+  private async loadLoupeForCurrent(): Promise<void> {
+    if (this.disposed || this.drafts.length === 0) {
+      return;
+    }
+    const seq: number = ++this.loupeSeq;
+    const path: string = this.drafts[this.currentIndex].originalPath;
+    try {
+      const pm: image.PixelMap = await ImageIOService.decodeToPixelMap(path, 960);
+      if (this.disposed || seq !== this.loupeSeq) {
+        pm.release().catch((err: Error) => {
+          Logger.warn('CropEnhancePage', `release stale loupe failed: ${err.message}`);
+        });
+        return;
+      }
+      const info: image.ImageInfo = await pm.getImageInfo();
+      if (this.disposed || seq !== this.loupeSeq) {
+        pm.release().catch((err: Error) => {
+          Logger.warn('CropEnhancePage', `release stale loupe2 failed: ${err.message}`);
+        });
+        return;
+      }
+      this.releaseLoupe();
+      this.loupePixelMap = pm;
+      this.loupePixelW = info.size.width;
+      this.loupePixelH = info.size.height;
+    } catch (err) {
+      Logger.warn('CropEnhancePage', `loadLoupeForCurrent failed: ${JSON.stringify(err)}`);
     }
   }
 
@@ -158,6 +208,8 @@ export struct CropEnhancePage {
   private setupInitialDraftList(): void {
     const repo = DocumentRepository.getInstance();
     const settings = repo.getSettings();
+    const startFilter: ScanFilterType =
+      this.routeParam.initialFilter !== undefined ? this.routeParam.initialFilter : settings.defaultFilter;
     const items: DraftPageItem[] = [];
 
     if (this.routeParam.editingPageId.length > 0 && this.routeParam.targetDocId.length > 0) {
@@ -185,7 +237,7 @@ export struct CropEnhancePage {
           originalPath: this.routeParam.imagePaths[i],
           corners: createDefaultCorners(),
           rotation: 0,
-          filter: settings.defaultFilter,
+          filter: startFilter,
           tune: createDefaultTune(),
           naturalWidth: 1000,
           naturalHeight: 1400
@@ -219,7 +271,7 @@ export struct CropEnhancePage {
       }
       try {
         if (autoCrop) {
-          // 仅解码一次缩略 RGBA，同时拿到尺寸并执行三阶段离线边缘检测，耗时减半
+          // 仅解码一次缩略 RGBA，同时拿到尺寸并执行三阶段离线边缘检测与四边直线求交，耗时减半
           const rgba: RgbaImage = await ImageIOService.decodeToRgba(this.drafts[i].originalPath, 420);
           this.drafts[i].naturalWidth = rgba.width;
           this.drafts[i].naturalHeight = rgba.height;
@@ -291,6 +343,7 @@ export struct CropEnhancePage {
     this.commitActiveToDraft();
     this.currentIndex = nextIdx;
     this.syncActiveFromDraft(nextIdx);
+    this.loadLoupeForCurrent();
     if (this.stepMode === 1) {
       await this.refreshFilterPreview();
     }
@@ -421,6 +474,10 @@ export struct CropEnhancePage {
   }
 
   private async enterFilterStep(): Promise<void> {
+    if (!EdgeDetector.isConvexQuad(this.activeCorners)) {
+      UiFeedback.showToast(this.getUIContext(), '裁剪框边界存在交叉，请拖动角点保持凸四边形');
+      return;
+    }
     this.commitActiveToDraft();
     this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
       this.stepMode = 1;
@@ -682,7 +739,10 @@ export struct CropEnhancePage {
             CropOverlayView({
               corners: $activeCorners,
               imageWidth: this.activeImgW,
-              imageHeight: this.activeImgH
+              imageHeight: this.activeImgH,
+              loupePixelW: this.loupePixelW,
+              loupePixelH: this.loupePixelH,
+              getLoupePixelMap: (): image.PixelMap | null => this.loupePixelMap
             })
               .width('100%')
               .height('100%')

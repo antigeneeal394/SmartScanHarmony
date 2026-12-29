@@ -257,7 +257,15 @@ export class EdgeDetector {
     }
 
     const hull: Point2D[] = EdgeDetector.computeConvexHull(boundary);
-    return EdgeDetector.fitMaxAreaQuadFromHull(hull);
+    const roughQuad: QuadCorners | null = EdgeDetector.fitMaxAreaQuadFromHull(hull);
+    if (roughQuad === null) {
+      return null;
+    }
+    const refined: QuadCorners | null = EdgeDetector.refineQuadByEdgeLines(boundary, roughQuad);
+    if (refined !== null && EdgeDetector.isReasonableQuad(refined)) {
+      return refined;
+    }
+    return roughQuad;
   }
 
   private static medianValue(vals: number[]): number {
@@ -432,12 +440,200 @@ export class EdgeDetector {
     return pts;
   }
 
+  /**
+   * 4-side robust line fitting & corner intersection refinement:
+   * Assigns interior edge points (ignoring 12% corner zones) to the 4 sides,
+   * fits a MAD-trimmed orthogonal PCA line per side, and intersects adjacent sides
+   * to recover exact sharp corners even when a corner is curled, rounded, or occluded by a thumb.
+   */
+  public static refineQuadByEdgeLines(boundary: Point2D[], initial: QuadCorners): QuadCorners | null {
+    const sorted: QuadCorners = EdgeDetector.sortAndClampCorners(initial);
+    const v: Point2D[] = [sorted.topLeft, sorted.topRight, sorted.bottomRight, sorted.bottomLeft];
+    const sidePts: Point2D[][] = [[], [], [], []];
+
+    for (let pIdx = 0; pIdx < boundary.length; pIdx++) {
+      const p: Point2D = boundary[pIdx];
+      let bestSide: number = -1;
+      let bestDist: number = 0.10;
+      for (let s = 0; s < 4; s++) {
+        const a: Point2D = v[s];
+        const b: Point2D = v[(s + 1) % 4];
+        const dx: number = b.x - a.x;
+        const dy: number = b.y - a.y;
+        const lenSq: number = dx * dx + dy * dy;
+        if (lenSq < 1e-6) {
+          continue;
+        }
+        const t: number = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+        if (t < 0.06 || t > 0.94) {
+          continue;
+        }
+        const len: number = Math.sqrt(lenSq);
+        const perpDist: number = Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len;
+        if (perpDist < bestDist) {
+          bestDist = perpDist;
+          bestSide = s;
+        }
+      }
+      if (bestSide >= 0) {
+        sidePts[bestSide].push(p);
+      }
+    }
+
+    // Fit normalized line [nx, ny, c] (nx*x + ny*y + c = 0) for each side.
+    const lines: number[][] = [];
+    for (let s = 0; s < 4; s++) {
+      const a: Point2D = v[s];
+      const b: Point2D = v[(s + 1) % 4];
+      const line: number[] = EdgeDetector.fitRobustLine(sidePts[s], a, b);
+      lines.push(line);
+    }
+
+    // Intersect adjacent sides: TL=(3,0), TR=(0,1), BR=(1,2), BL=(2,3).
+    const tl: Point2D | null = EdgeDetector.intersectLines(lines[3], lines[0]);
+    const tr: Point2D | null = EdgeDetector.intersectLines(lines[0], lines[1]);
+    const br: Point2D | null = EdgeDetector.intersectLines(lines[1], lines[2]);
+    const bl: Point2D | null = EdgeDetector.intersectLines(lines[2], lines[3]);
+    if (tl === null || tr === null || br === null || bl === null) {
+      return null;
+    }
+
+    const candidates: Point2D[] = [tl, tr, br, bl];
+    for (let i = 0; i < 4; i++) {
+      const c: Point2D = candidates[i];
+      if (c.x < -0.04 || c.x > 1.04 || c.y < -0.04 || c.y > 1.04) {
+        return null;
+      }
+      const drift: number = Math.hypot(c.x - v[i].x, c.y - v[i].y);
+      if (drift > 0.22) {
+        return null;
+      }
+    }
+
+    return EdgeDetector.sortAndClampCorners({
+      topLeft: tl,
+      topRight: tr,
+      bottomRight: br,
+      bottomLeft: bl
+    });
+  }
+
+  /**
+   * Deterministic strided 2-point RANSAC consensus + orthogonal PCA refit on inliers.
+   * Tolerates >40% outliers along a document edge (thumbs, curled corners, tears, or shadows).
+   */
+  private static fitRobustLine(pts: Point2D[], fallbackA: Point2D, fallbackB: Point2D): number[] {
+    const n: number = pts.length;
+    if (n < 6) {
+      return EdgeDetector.lineFromTwoPoints(fallbackA, fallbackB);
+    }
+
+    // Deterministic anchors evenly spread across the side points.
+    const anchorCount: number = Math.min(10, n);
+    const anchors: number[] = [];
+    for (let i = 0; i < anchorCount; i++) {
+      anchors.push(Math.floor((i * (n - 1)) / Math.max(1, anchorCount - 1)));
+    }
+
+    const inlierThr: number = 0.014;
+    let bestLine: number[] = EdgeDetector.fitPcaLine(pts);
+    let bestInliers: number = -1;
+    let bestErrSum: number = Number.POSITIVE_INFINITY;
+
+    for (let a = 0; a < anchors.length; a++) {
+      const pa: Point2D = pts[anchors[a]];
+      for (let b = a + 1; b < anchors.length; b++) {
+        const pb: Point2D = pts[anchors[b]];
+        if (Math.hypot(pb.x - pa.x, pb.y - pa.y) < 0.03) {
+          continue;
+        }
+        const cand: number[] = EdgeDetector.lineFromTwoPoints(pa, pb);
+        let cnt: number = 0;
+        let errSum: number = 0;
+        for (let k = 0; k < n; k++) {
+          const d: number = Math.abs(cand[0] * pts[k].x + cand[1] * pts[k].y + cand[2]);
+          if (d <= inlierThr) {
+            cnt++;
+            errSum += d;
+          }
+        }
+        if (cnt > bestInliers || (cnt === bestInliers && errSum < bestErrSum)) {
+          bestInliers = cnt;
+          bestErrSum = errSum;
+          bestLine = cand;
+        }
+      }
+    }
+
+    if (bestInliers < 5) {
+      return EdgeDetector.fitPcaLine(pts);
+    }
+    const inliers: Point2D[] = [];
+    for (let k = 0; k < n; k++) {
+      const d: number = Math.abs(bestLine[0] * pts[k].x + bestLine[1] * pts[k].y + bestLine[2]);
+      if (d <= inlierThr * 1.15) {
+        inliers.push(pts[k]);
+      }
+    }
+    return inliers.length >= 5 ? EdgeDetector.fitPcaLine(inliers) : bestLine;
+  }
+
+  private static fitPcaLine(pts: Point2D[]): number[] {
+    let mx: number = 0;
+    let my: number = 0;
+    for (let i = 0; i < pts.length; i++) {
+      mx += pts[i].x;
+      my += pts[i].y;
+    }
+    mx /= pts.length;
+    my /= pts.length;
+
+    let sxx: number = 0;
+    let sxy: number = 0;
+    let syy: number = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const dx: number = pts[i].x - mx;
+      const dy: number = pts[i].y - my;
+      sxx += dx * dx;
+      sxy += dx * dy;
+      syy += dy * dy;
+    }
+    const phi: number = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    const nx: number = -Math.sin(phi);
+    const ny: number = Math.cos(phi);
+    const c: number = -(nx * mx + ny * my);
+    return [nx, ny, c];
+  }
+
+  private static lineFromTwoPoints(a: Point2D, b: Point2D): number[] {
+    const dx: number = b.x - a.x;
+    const dy: number = b.y - a.y;
+    const len: number = Math.max(1e-6, Math.hypot(dx, dy));
+    const nx: number = -dy / len;
+    const ny: number = dx / len;
+    const c: number = -(nx * a.x + ny * a.y);
+    return [nx, ny, c];
+  }
+
+  private static intersectLines(l1: number[], l2: number[]): Point2D | null {
+    const det: number = l1[0] * l2[1] - l2[0] * l1[1];
+    if (Math.abs(det) < 1e-4) {
+      return null;
+    }
+    const x: number = (l1[1] * l2[2] - l2[1] * l1[2]) / det;
+    const y: number = (l2[0] * l1[2] - l1[0] * l2[2]) / det;
+    return { x: x, y: y };
+  }
+
   private static detectGradientQuad(
     gray: Float32Array,
     sw: number,
     sh: number
   ): QuadCorners | null {
-    const mag: Float32Array = new Float32Array(sw * sh);
+    const total: number = sw * sh;
+    const mag: Float32Array = new Float32Array(total);
+    const gxBuf: Float32Array = new Float32Array(total);
+    const gyBuf: Float32Array = new Float32Array(total);
     let maxMag: number = 0;
 
     for (let y = 1; y < sh - 1; y++) {
@@ -450,36 +646,72 @@ export class EdgeDetector {
           -gray[(y - 1) * sw + (x - 1)] - 2 * gray[(y - 1) * sw + x] - gray[(y - 1) * sw + (x + 1)] +
           gray[(y + 1) * sw + (x - 1)] + 2 * gray[(y + 1) * sw + x] + gray[(y + 1) * sw + (x + 1)];
         const m: number = Math.sqrt(gx * gx + gy * gy);
-        mag[y * sw + x] = m;
+        const i: number = y * sw + x;
+        mag[i] = m;
+        gxBuf[i] = gx;
+        gyBuf[i] = gy;
         if (m > maxMag) {
           maxMag = m;
         }
       }
     }
 
-    if (maxMag < 35) {
+    if (maxMag < 32) {
       return null;
     }
 
-    const edgeThr: number = maxMag * 0.35;
+    // Canny-style 4-direction Non-Maximum Suppression (NMS) for crisp 1px document border ridges.
+    const edgeThr: number = maxMag * 0.28;
     const edgePts: Point2D[] = [];
     const invW: number = 1 / Math.max(1, sw - 1);
     const invH: number = 1 / Math.max(1, sh - 1);
 
     for (let y = 2; y < sh - 2; y++) {
       for (let x = 2; x < sw - 2; x++) {
-        if (mag[y * sw + x] >= edgeThr) {
+        const i: number = y * sw + x;
+        const m: number = mag[i];
+        if (m < edgeThr) {
+          continue;
+        }
+        const ax: number = Math.abs(gxBuf[i]);
+        const ay: number = Math.abs(gyBuf[i]);
+        let n1: number = 0;
+        let n2: number = 0;
+        if (ax > ay * 2.414) {
+          // Horizontal gradient (vertical edge)
+          n1 = mag[i - 1];
+          n2 = mag[i + 1];
+        } else if (ay > ax * 2.414) {
+          // Vertical gradient (horizontal edge)
+          n1 = mag[i - sw];
+          n2 = mag[i + sw];
+        } else if (gxBuf[i] * gyBuf[i] > 0) {
+          n1 = mag[i - sw - 1];
+          n2 = mag[i + sw + 1];
+        } else {
+          n1 = mag[i - sw + 1];
+          n2 = mag[i + sw - 1];
+        }
+        if (m >= n1 && m >= n2) {
           edgePts.push({ x: x * invW, y: y * invH });
         }
       }
     }
 
-    if (edgePts.length < 40) {
+    if (edgePts.length < 36) {
       return null;
     }
 
     const hull: Point2D[] = EdgeDetector.computeConvexHull(edgePts);
-    return EdgeDetector.fitMaxAreaQuadFromHull(hull);
+    const rough: QuadCorners | null = EdgeDetector.fitMaxAreaQuadFromHull(hull);
+    if (rough === null) {
+      return null;
+    }
+    const refined: QuadCorners | null = EdgeDetector.refineQuadByEdgeLines(edgePts, rough);
+    if (refined !== null && EdgeDetector.isReasonableQuad(refined)) {
+      return refined;
+    }
+    return rough;
   }
 
   public static sortAndClampCorners(corners: QuadCorners): QuadCorners {
@@ -538,18 +770,14 @@ export class EdgeDetector {
     return Math.abs(area) * 0.5;
   }
 
-  public static isReasonableQuad(corners: QuadCorners): boolean {
-    const area: number = EdgeDetector.computeQuadArea(corners);
-    if (area < 0.12 || area > 0.995) {
-      return false;
-    }
+  /** Checks strict convexity without re-sorting corners (used for live drag validation). */
+  public static isConvexQuad(corners: QuadCorners): boolean {
     const pts: Point2D[] = [
       corners.topLeft,
       corners.topRight,
       corners.bottomRight,
       corners.bottomLeft
     ];
-    // Verify convexity via consistent cross-product signs.
     let pos: boolean = false;
     let neg: boolean = false;
     for (let i = 0; i < 4; i++) {
@@ -557,9 +785,12 @@ export class EdgeDetector {
       const b: Point2D = pts[(i + 1) % 4];
       const c: Point2D = pts[(i + 2) % 4];
       const cross: number = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-      if (cross > 0.0001) {
+      if (Math.abs(cross) <= 0.0001) {
+        return false;
+      }
+      if (cross > 0) {
         pos = true;
-      } else if (cross < -0.0001) {
+      } else {
         neg = true;
       }
       if (pos && neg) {
@@ -567,6 +798,14 @@ export class EdgeDetector {
       }
     }
     return true;
+  }
+
+  public static isReasonableQuad(corners: QuadCorners): boolean {
+    const area: number = EdgeDetector.computeQuadArea(corners);
+    if (area < 0.12 || area > 0.995) {
+      return false;
+    }
+    return EdgeDetector.isConvexQuad(corners);
   }
 
   public static isFullFrame(corners: QuadCorners, epsilon: number = 0.015): boolean {
