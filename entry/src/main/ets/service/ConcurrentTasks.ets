@@ -37,6 +37,28 @@ export function processScanPipelineTask(
   return ImageProcessor.applyColorTune(filtered, tune);
 }
 
+/** 预览阶段 A：透视矫正 -> 90°旋转 -> 水平倾角拉直 -> 滤镜，产出基础图供 5 维调色滑块实时复用。 */
+@Concurrent
+export function renderBaseStageTask(
+  src: RgbaImage,
+  corners: QuadCorners,
+  rotation: number,
+  filter: ScanFilterType,
+  maxSide: number,
+  fineAngle: number
+): RgbaImage {
+  const warped: RgbaImage = ImageProcessor.warpPerspective(src, corners, maxSide);
+  const rotated: RgbaImage = ImageProcessor.rotateRgba(warped, rotation);
+  const straightened: RgbaImage = ImageProcessor.rotateFineAngle(rotated, fineAngle);
+  return ImageProcessor.applyFilter(straightened, filter);
+}
+
+/** 预览阶段 B：基于已缓存的滤镜基础图仅执行 5 维调色与锐化（跳过透视与滤镜，拖动滑块零卡顿）。 */
+@Concurrent
+export function applyColorTuneTask(base: RgbaImage, tune: ImageTuneParams): RgbaImage {
+  return ImageProcessor.applyColorTune(base, tune);
+}
+
 /** 离线一键 AI 分析：推算当前页最佳亮度、对比度、去黄色温、饱和度、锐度与文字拉直角度。 */
 @Concurrent
 export function analyzeAutoEnhanceTask(

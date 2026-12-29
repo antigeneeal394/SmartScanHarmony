@@ -248,8 +248,16 @@ export class StorageService {
 
   /** 异步清理导出临时目录，避免文件较多时在 UI 主线程同步遍历与删除。 */
   public static async clearExportsCacheAsync(): Promise<number> {
+    return await StorageService.clearDirAsync(StorageService.getExportsDir());
+  }
+
+  /** 异步清理扫描原图/增强图目录（用于设置页“清除全部数据”彻底清除孤立临时图片）。 */
+  public static async clearScansDirAsync(): Promise<number> {
+    return await StorageService.clearDirAsync(StorageService.getScansDir());
+  }
+
+  private static async clearDirAsync(dirPath: string): Promise<number> {
     let freed: number = 0;
-    const dirPath: string = StorageService.getExportsDir();
     try {
       const exists: boolean = await fileIo.access(dirPath);
       if (!exists) {
@@ -269,7 +277,7 @@ export class StorageService {
         }
       }
     } catch (err) {
-      Logger.warn('StorageService', `clearExportsCacheAsync failed: ${JSON.stringify(err)}`);
+      Logger.warn('StorageService', `clearDirAsync(${dirPath}) failed: ${JSON.stringify(err)}`);
     }
     return freed;
   }

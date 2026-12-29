@@ -16,16 +16,17 @@ export class LongImageStitcher {
   ): RgbaImage {
     const valid: RgbaImage[] = [];
     for (let i = 0; i < pages.length; i++) {
-      if (pages[i].width > 0 && pages[i].height > 0) {
-        valid.push(pages[i]);
+      const p: RgbaImage = pages[i];
+      if (p.width > 0 && p.height > 0 && p.data.length >= p.width * p.height * 4) {
+        valid.push(p);
       }
     }
     if (valid.length === 0) {
       return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
     }
 
-    const safeGap: number = Math.max(0, Math.round(gapPx));
-    let outW: number = Math.max(120, Math.round(desiredWidth));
+    const safeGap: number = Math.max(0, Math.round(Number.isFinite(gapPx) ? gapPx : 16));
+    let outW: number = Math.max(120, Math.round(Number.isFinite(desiredWidth) ? desiredWidth : 1080));
     const totalGap: number = safeGap * Math.max(0, valid.length - 1);
 
     // 先估算总高度，超过上限则按比例缩窄宽度防止内存过高

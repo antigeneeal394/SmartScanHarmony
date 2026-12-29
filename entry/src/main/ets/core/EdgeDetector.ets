@@ -778,6 +778,11 @@ export class EdgeDetector {
       corners.bottomRight,
       corners.bottomLeft
     ];
+    for (let i = 0; i < 4; i++) {
+      if (!Number.isFinite(pts[i].x) || !Number.isFinite(pts[i].y)) {
+        return false;
+      }
+    }
     let pos: boolean = false;
     let neg: boolean = false;
     for (let i = 0; i < 4; i++) {
@@ -785,7 +790,7 @@ export class EdgeDetector {
       const b: Point2D = pts[(i + 1) % 4];
       const c: Point2D = pts[(i + 2) % 4];
       const cross: number = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-      if (Math.abs(cross) <= 0.0001) {
+      if (!Number.isFinite(cross) || Math.abs(cross) <= 0.0001) {
         return false;
       }
       if (cross > 0) {
@@ -822,9 +827,11 @@ export class EdgeDetector {
   }
 
   private static clampPoint(p: Point2D): Point2D {
+    const x: number = Number.isFinite(p.x) ? p.x : 0.0;
+    const y: number = Number.isFinite(p.y) ? p.y : 0.0;
     return {
-      x: Math.max(0.0, Math.min(1.0, p.x)),
-      y: Math.max(0.0, Math.min(1.0, p.y))
+      x: Math.max(0.0, Math.min(1.0, x)),
+      y: Math.max(0.0, Math.min(1.0, y))
     };
   }
 }

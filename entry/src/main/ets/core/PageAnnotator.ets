@@ -64,7 +64,7 @@ export class PageAnnotator {
     const w: number = src.width;
     const h: number = src.height;
     const out: Uint8ClampedArray = new Uint8ClampedArray(src.data);
-    if (w <= 0 || h <= 0) {
+    if (w <= 0 || h <= 0 || out.length < w * h * 4) {
       return { data: out, width: w, height: h };
     }
 
@@ -74,7 +74,8 @@ export class PageAnnotator {
       if (op.points.length === 0) {
         continue;
       }
-      const radiusPx: number = Math.max(4, Math.round(minSide * Math.max(0.008, Math.min(0.12, op.radiusRatio))));
+      const safeRadiusRatio: number = Number.isFinite(op.radiusRatio) ? op.radiusRatio : 0.03;
+      const radiusPx: number = Math.max(4, Math.round(minSide * Math.max(0.008, Math.min(0.12, safeRadiusRatio))));
       if (op.tool === BrushToolType.ERASE_CLEANUP) {
         PageAnnotator.applyEraseStroke(out, w, h, op.points, radiusPx);
       } else {
@@ -216,12 +217,17 @@ export class PageAnnotator {
     if (sig.strokes.length === 0) {
       return;
     }
-    const aspect: number = sig.aspectRatio > 0.2 ? sig.aspectRatio : 2.2;
-    const boxW: number = Math.max(24, w * Math.max(0.08, Math.min(0.85, sig.widthRatio)));
+    const rawAspect: number = Number.isFinite(sig.aspectRatio) ? sig.aspectRatio : 2.2;
+    const rawWidthRatio: number = Number.isFinite(sig.widthRatio) ? sig.widthRatio : 0.3;
+    const rawCenterX: number = Number.isFinite(sig.centerX) ? sig.centerX : 0.5;
+    const rawCenterY: number = Number.isFinite(sig.centerY) ? sig.centerY : 0.5;
+    const rawStrokeRatio: number = Number.isFinite(sig.strokeWidthRatio) ? sig.strokeWidthRatio : 0.045;
+    const aspect: number = rawAspect > 0.2 ? rawAspect : 2.2;
+    const boxW: number = Math.max(24, w * Math.max(0.08, Math.min(0.85, rawWidthRatio)));
     const boxH: number = Math.max(16, boxW / aspect);
-    const left: number = sig.centerX * w - boxW * 0.5;
-    const top: number = sig.centerY * h - boxH * 0.5;
-    const strokeRadius: number = Math.max(1.4, boxH * (sig.strokeWidthRatio > 0 ? sig.strokeWidthRatio : 0.045) * 0.5);
+    const left: number = rawCenterX * w - boxW * 0.5;
+    const top: number = rawCenterY * h - boxH * 0.5;
+    const strokeRadius: number = Math.max(1.4, boxH * (rawStrokeRatio > 0 ? rawStrokeRatio : 0.045) * 0.5);
     const aaPad: number = 1.2;
     const outerR: number = strokeRadius + aaPad;
 

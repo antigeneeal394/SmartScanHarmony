@@ -160,13 +160,17 @@ export class ImageProcessor {
     corners: QuadCorners,
     maxSide: number = 1800
   ): RgbaImage {
+    if (src.width <= 0 || src.height <= 0 || src.data.length < src.width * src.height * 4) {
+      return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
+    }
     const q: QuadCorners = EdgeDetector.sortAndClampCorners(corners);
     if (EdgeDetector.isFullFrame(q)) {
       const copy: Uint8ClampedArray = new Uint8ClampedArray(src.data);
       return { data: copy, width: src.width, height: src.height };
     }
 
-    const dims: [number, number] = ImageProcessor.estimateOutputSize(src.width, src.height, q, maxSide);
+    const safeMaxSide: number = Number.isFinite(maxSide) && maxSide > 0 ? maxSide : 1800;
+    const dims: [number, number] = ImageProcessor.estimateOutputSize(src.width, src.height, q, safeMaxSide);
     const dstW: number = dims[0];
     const dstH: number = dims[1];
 
@@ -196,16 +200,26 @@ export class ImageProcessor {
     const sdata: Uint8ClampedArray = src.data;
     const maxXInterior: number = sw - 2;
     const maxYInterior: number = sh - 2;
+    const h0: number = h[0];
+    const h1: number = h[1];
+    const h2: number = h[2];
+    const h3: number = h[3];
+    const h4: number = h[4];
+    const h5: number = h[5];
+    const h6: number = h[6];
+    const h7: number = h[7];
 
     for (let y = 0; y < dstH; y++) {
-      const hyNumX: number = h[1] * y + h[2];
-      const hyNumY: number = h[4] * y + h[5];
-      const hyDen: number = h[7] * y + 1.0;
+      const hyNumX: number = h1 * y + h2;
+      const hyNumY: number = h4 * y + h5;
+      const hyDen: number = h7 * y + 1.0;
+      const outRow: number = y * dstW;
       for (let x = 0; x < dstW; x++) {
-        const denom: number = h[6] * x + hyDen;
-        const sx: number = (h[0] * x + hyNumX) / denom;
-        const sy: number = (h[3] * x + hyNumY) / denom;
-        const oIdx: number = (y * dstW + x) * 4;
+        const denom: number = h6 * x + hyDen;
+        const invDen: number = 1.0 / denom;
+        const sx: number = (h0 * x + hyNumX) * invDen;
+        const sy: number = (h3 * x + hyNumY) * invDen;
+        const oIdx: number = (outRow + x) * 4;
 
         if (sx < 0 || sy < 0 || sx > sw - 1 || sy > sh - 1) {
           out[oIdx] = 255;
@@ -215,8 +229,8 @@ export class ImageProcessor {
           continue;
         }
 
-        const x0: number = Math.floor(sx);
-        const y0: number = Math.floor(sy);
+        const x0: number = sx | 0;
+        const y0: number = sy | 0;
         const dx: number = sx - x0;
         const dy: number = sy - y0;
 
@@ -253,37 +267,37 @@ export class ImageProcessor {
             const c10: number = sdata[r1 + 8 + c];
             const c01: number = sdata[r2 + 4 + c];
             const c11: number = sdata[r2 + 8 + c];
-            const lo: number = Math.min(Math.min(c00, c10), Math.min(c01, c11));
-            const hi: number = Math.max(Math.max(c00, c10), Math.max(c01, c11));
+            const lo0: number = c00 < c10 ? c00 : c10;
+            const lo1: number = c01 < c11 ? c01 : c11;
+            const lo: number = lo0 < lo1 ? lo0 : lo1;
+            const hi0: number = c00 > c10 ? c00 : c10;
+            const hi1: number = c01 > c11 ? c01 : c11;
+            const hi: number = hi0 > hi1 ? hi0 : hi1;
             if (val < lo) {
               val = lo;
             } else if (val > hi) {
               val = hi;
             }
-            out[oIdx + c] = ImageProcessor.clampByte(val);
+            out[oIdx + c] = (val + 0.5) | 0;
           }
           out[oIdx + 3] = 255;
         } else {
-          const x1: number = Math.min(sw - 1, x0 + 1);
-          const y1: number = Math.min(sh - 1, y0 + 1);
-          const w00: number = (1 - dx) * (1 - dy);
-          const w10: number = dx * (1 - dy);
-          const w01: number = (1 - dx) * dy;
+          const x1: number = x0 + 1 < sw ? x0 + 1 : sw - 1;
+          const y1: number = y0 + 1 < sh ? y0 + 1 : sh - 1;
+          const invDx: number = 1.0 - dx;
+          const invDy: number = 1.0 - dy;
+          const w00: number = invDx * invDy;
+          const w10: number = dx * invDy;
+          const w01: number = invDx * dy;
           const w11: number = dx * dy;
           const i00: number = (y0 * sw + x0) * 4;
           const i10: number = (y0 * sw + x1) * 4;
           const i01: number = (y1 * sw + x0) * 4;
           const i11: number = (y1 * sw + x1) * 4;
 
-          out[oIdx] = ImageProcessor.clampByte(
-            sdata[i00] * w00 + sdata[i10] * w10 + sdata[i01] * w01 + sdata[i11] * w11
-          );
-          out[oIdx + 1] = ImageProcessor.clampByte(
-            sdata[i00 + 1] * w00 + sdata[i10 + 1] * w10 + sdata[i01 + 1] * w01 + sdata[i11 + 1] * w11
-          );
-          out[oIdx + 2] = ImageProcessor.clampByte(
-            sdata[i00 + 2] * w00 + sdata[i10 + 2] * w10 + sdata[i01 + 2] * w01 + sdata[i11 + 2] * w11
-          );
+          out[oIdx] = (sdata[i00] * w00 + sdata[i10] * w10 + sdata[i01] * w01 + sdata[i11] * w11 + 0.5) | 0;
+          out[oIdx + 1] = (sdata[i00 + 1] * w00 + sdata[i10 + 1] * w10 + sdata[i01 + 1] * w01 + sdata[i11 + 1] * w11 + 0.5) | 0;
+          out[oIdx + 2] = (sdata[i00 + 2] * w00 + sdata[i10 + 2] * w10 + sdata[i01 + 2] * w01 + sdata[i11 + 2] * w11 + 0.5) | 0;
           out[oIdx + 3] = 255;
         }
       }
@@ -357,7 +371,11 @@ export class ImageProcessor {
    * Rotates an RGBA image clockwise by 0, 90, 180, or 270 degrees.
    */
   public static rotateRgba(src: RgbaImage, degrees: number): RgbaImage {
-    const norm: number = ((degrees % 360) + 360) % 360;
+    if (src.width <= 0 || src.height <= 0 || src.data.length < src.width * src.height * 4) {
+      return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
+    }
+    const safeDeg: number = Number.isFinite(degrees) ? Math.round(degrees) : 0;
+    const norm: number = ((safeDeg % 360) + 360) % 360;
     if (norm === 0) {
       return { data: new Uint8ClampedArray(src.data), width: src.width, height: src.height };
     }
@@ -401,7 +419,7 @@ export class ImageProcessor {
   public static detectSkewAngle(src: RgbaImage): number {
     const w: number = src.width;
     const h: number = src.height;
-    if (w < 32 || h < 32) {
+    if (w < 32 || h < 32 || src.data.length < w * h * 4) {
       return 0;
     }
 
@@ -550,7 +568,11 @@ export class ImageProcessor {
    * with bilinear interpolation and automatic paper-color background fill (no black corners).
    */
   public static rotateFineAngle(src: RgbaImage, angleDeg: number): RgbaImage {
-    const clamped: number = Math.max(-15, Math.min(15, angleDeg));
+    if (src.width <= 0 || src.height <= 0 || src.data.length < src.width * src.height * 4) {
+      return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
+    }
+    const safeDeg: number = Number.isFinite(angleDeg) ? angleDeg : 0;
+    const clamped: number = Math.max(-15, Math.min(15, safeDeg));
     if (Math.abs(clamped) < 0.1) {
       return src;
     }
@@ -568,43 +590,47 @@ export class ImageProcessor {
     const sinA: number = Math.sin(rad);
     const cx: number = (w - 1) * 0.5;
     const cy: number = (h - 1) * 0.5;
+    const maxW: number = w - 1;
+    const maxH: number = h - 1;
 
     for (let y = 0; y < h; y++) {
       const uy: number = y - cy;
+      // Inverse of clockwise rotation R(+rad) is R(-rad), stepped linearly along x.
+      let sx: number = cx - cx * cosA + uy * sinA;
+      let sy: number = cy + cx * sinA + uy * cosA;
+      const outRow: number = y * w;
       for (let x = 0; x < w; x++) {
-        const ux: number = x - cx;
-        // Inverse of clockwise rotation R(+rad) is R(-rad).
-        const sx: number = cx + ux * cosA + uy * sinA;
-        const sy: number = cy - ux * sinA + uy * cosA;
-        const oi: number = (y * w + x) * 4;
-
-        if (sx < 0 || sy < 0 || sx > w - 1 || sy > h - 1) {
+        const oi: number = (outRow + x) * 4;
+        if (sx < 0 || sy < 0 || sx > maxW || sy > maxH) {
           out[oi] = bgR;
           out[oi + 1] = bgG;
           out[oi + 2] = bgB;
           out[oi + 3] = 255;
-          continue;
+        } else {
+          const x0: number = sx | 0;
+          const y0: number = sy | 0;
+          const x1: number = x0 < maxW ? x0 + 1 : maxW;
+          const y1: number = y0 < maxH ? y0 + 1 : maxH;
+          const dx: number = sx - x0;
+          const dy: number = sy - y0;
+          const invDx: number = 1.0 - dx;
+          const invDy: number = 1.0 - dy;
+          const w00: number = invDx * invDy;
+          const w10: number = dx * invDy;
+          const w01: number = invDx * dy;
+          const w11: number = dx * dy;
+          const i00: number = (y0 * w + x0) * 4;
+          const i10: number = (y0 * w + x1) * 4;
+          const i01: number = (y1 * w + x0) * 4;
+          const i11: number = (y1 * w + x1) * 4;
+
+          out[oi] = (s[i00] * w00 + s[i10] * w10 + s[i01] * w01 + s[i11] * w11 + 0.5) | 0;
+          out[oi + 1] = (s[i00 + 1] * w00 + s[i10 + 1] * w10 + s[i01 + 1] * w01 + s[i11 + 1] * w11 + 0.5) | 0;
+          out[oi + 2] = (s[i00 + 2] * w00 + s[i10 + 2] * w10 + s[i01 + 2] * w01 + s[i11 + 2] * w11 + 0.5) | 0;
+          out[oi + 3] = 255;
         }
-
-        const x0: number = Math.floor(sx);
-        const y0: number = Math.floor(sy);
-        const x1: number = Math.min(w - 1, x0 + 1);
-        const y1: number = Math.min(h - 1, y0 + 1);
-        const dx: number = sx - x0;
-        const dy: number = sy - y0;
-        const w00: number = (1 - dx) * (1 - dy);
-        const w10: number = dx * (1 - dy);
-        const w01: number = (1 - dx) * dy;
-        const w11: number = dx * dy;
-        const i00: number = (y0 * w + x0) * 4;
-        const i10: number = (y0 * w + x1) * 4;
-        const i01: number = (y1 * w + x0) * 4;
-        const i11: number = (y1 * w + x1) * 4;
-
-        out[oi] = ImageProcessor.clampByte(s[i00] * w00 + s[i10] * w10 + s[i01] * w01 + s[i11] * w11);
-        out[oi + 1] = ImageProcessor.clampByte(s[i00 + 1] * w00 + s[i10 + 1] * w10 + s[i01 + 1] * w01 + s[i11 + 1] * w11);
-        out[oi + 2] = ImageProcessor.clampByte(s[i00 + 2] * w00 + s[i10 + 2] * w10 + s[i01 + 2] * w01 + s[i11 + 2] * w11);
-        out[oi + 3] = 255;
+        sx += cosA;
+        sy -= sinA;
       }
     }
     return { data: out, width: w, height: h };
@@ -665,6 +691,9 @@ export class ImageProcessor {
    * Applies one of the 8 CamScanner-parity document scan filters without mutating the source buffer.
    */
   public static applyFilter(src: RgbaImage, filter: ScanFilterType): RgbaImage {
+    if (src.width <= 0 || src.height <= 0 || src.data.length < src.width * src.height * 4) {
+      return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
+    }
     if (filter === ScanFilterType.ORIGINAL) {
       return { data: new Uint8ClampedArray(src.data), width: src.width, height: src.height };
     }
@@ -692,10 +721,12 @@ export class ImageProcessor {
   private static applyGrayscale(src: RgbaImage): RgbaImage {
     const out: Uint8ClampedArray = new Uint8ClampedArray(src.data.length);
     const s: Uint8ClampedArray = src.data;
-    for (let i = 0; i < s.length; i += 4) {
+    const len: number = s.length;
+    for (let i = 0; i < len; i += 4) {
       const y: number = 0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2];
       // Slight S-curve contrast boost for cleaner document text.
-      const v: number = ImageProcessor.clampByte((y - 128) * 1.18 + 134);
+      const raw: number = (y - 128) * 1.18 + 134;
+      const v: number = raw <= 0 ? 0 : (raw >= 255 ? 255 : (raw + 0.5) | 0);
       out[i] = v;
       out[i + 1] = v;
       out[i + 2] = v;
@@ -924,24 +955,29 @@ export class ImageProcessor {
     const out: Uint8ClampedArray = new Uint8ClampedArray(s.length);
     const scaleX: number = gw > 1 ? (gw - 1) / Math.max(1, w - 1) : 0;
     const scaleY: number = gh > 1 ? (gh - 1) / Math.max(1, h - 1) : 0;
+    const maxGx: number = gw - 1;
+    const maxGy: number = gh - 1;
 
     for (let y = 0; y < h; y++) {
       const fy: number = y * scaleY;
-      const y0: number = Math.floor(fy);
-      const y1: number = Math.min(gh - 1, y0 + 1);
+      const y0: number = fy | 0;
+      const y1: number = y0 < maxGy ? y0 + 1 : maxGy;
       const dy: number = fy - y0;
+      const invDy: number = 1.0 - dy;
       const row0: number = y0 * gw;
       const row1: number = y1 * gw;
+      const outRow: number = y * w;
 
       for (let x = 0; x < w; x++) {
         const fx: number = x * scaleX;
-        const x0: number = Math.floor(fx);
-        const x1: number = Math.min(gw - 1, x0 + 1);
+        const x0: number = fx | 0;
+        const x1: number = x0 < maxGx ? x0 + 1 : maxGx;
         const dx: number = fx - x0;
+        const invDx: number = 1.0 - dx;
 
-        const w00: number = (1 - dx) * (1 - dy);
-        const w10: number = dx * (1 - dy);
-        const w01: number = (1 - dx) * dy;
+        const w00: number = invDx * invDy;
+        const w10: number = dx * invDy;
+        const w01: number = invDx * dy;
         const w11: number = dx * dy;
 
         const i00: number = row0 + x0;
@@ -949,18 +985,39 @@ export class ImageProcessor {
         const i01: number = row1 + x0;
         const i11: number = row1 + x1;
 
-        const lr: number = Math.max(36, bgR[i00] * w00 + bgR[i10] * w10 + bgR[i01] * w01 + bgR[i11] * w11);
-        const lg: number = Math.max(36, bgG[i00] * w00 + bgG[i10] * w10 + bgG[i01] * w01 + bgG[i11] * w11);
-        const lb: number = Math.max(36, bgB[i00] * w00 + bgB[i10] * w10 + bgB[i01] * w01 + bgB[i11] * w11);
+        let lr: number = bgR[i00] * w00 + bgR[i10] * w10 + bgR[i01] * w01 + bgR[i11] * w11;
+        let lg: number = bgG[i00] * w00 + bgG[i10] * w10 + bgG[i01] * w01 + bgG[i11] * w11;
+        let lb: number = bgB[i00] * w00 + bgB[i10] * w10 + bgB[i01] * w01 + bgB[i11] * w11;
+        if (lr < 36) {
+          lr = 36;
+        }
+        if (lg < 36) {
+          lg = 36;
+        }
+        if (lb < 36) {
+          lb = 36;
+        }
 
-        const gainR: number = Math.min(3.2, 252.0 / lr);
-        const gainG: number = Math.min(3.2, 252.0 / lg);
-        const gainB: number = Math.min(3.2, 252.0 / lb);
+        let gainR: number = 252.0 / lr;
+        let gainG: number = 252.0 / lg;
+        let gainB: number = 252.0 / lb;
+        if (gainR > 3.2) {
+          gainR = 3.2;
+        }
+        if (gainG > 3.2) {
+          gainG = 3.2;
+        }
+        if (gainB > 3.2) {
+          gainB = 3.2;
+        }
 
-        const oi: number = (y * w + x) * 4;
-        out[oi] = ImageProcessor.clampByte(s[oi] * gainR);
-        out[oi + 1] = ImageProcessor.clampByte(s[oi + 1] * gainG);
-        out[oi + 2] = ImageProcessor.clampByte(s[oi + 2] * gainB);
+        const oi: number = (outRow + x) * 4;
+        const vr: number = s[oi] * gainR;
+        const vg: number = s[oi + 1] * gainG;
+        const vb: number = s[oi + 2] * gainB;
+        out[oi] = vr >= 255 ? 255 : (vr + 0.5) | 0;
+        out[oi + 1] = vg >= 255 ? 255 : (vg + 0.5) | 0;
+        out[oi + 2] = vb >= 255 ? 255 : (vb + 0.5) | 0;
         out[oi + 3] = 255;
       }
     }
@@ -986,64 +1043,78 @@ export class ImageProcessor {
     for (let y = 0; y < h; y++) {
       let rowSum: number = 0;
       let rowSq: number = 0;
+      const gRow: number = y * w;
+      const upRow: number = y * stride;
+      const curRow: number = (y + 1) * stride;
       for (let x = 0; x < w; x++) {
-        const si: number = (y * w + x) * 4;
-        const g: number = Math.round(0.299 * norm[si] + 0.587 * norm[si + 1] + 0.114 * norm[si + 2]);
-        gray[y * w + x] = g;
+        const si: number = (gRow + x) * 4;
+        const g: number = (0.299 * norm[si] + 0.587 * norm[si + 1] + 0.114 * norm[si + 2] + 0.5) | 0;
+        gray[gRow + x] = g;
         rowSum += g;
         rowSq += g * g;
-        const cur: number = (y + 1) * stride + (x + 1);
-        const up: number = y * stride + (x + 1);
-        integral[cur] = integral[up] + rowSum;
-        integralSq[cur] = integralSq[up] + rowSq;
+        const xNext: number = x + 1;
+        integral[curRow + xNext] = integral[upRow + xNext] + rowSum;
+        integralSq[curRow + xNext] = integralSq[upRow + xNext] + rowSq;
       }
     }
 
     const radius: number = Math.max(8, Math.round(Math.min(w, h) * 0.038));
     const inkMask: Uint8Array = new Uint8Array(total);
+    const invR: number = 0.22 / 128.0;
 
     for (let y = 0; y < h; y++) {
-      const y0: number = Math.max(0, y - radius);
-      const y1: number = Math.min(h - 1, y + radius);
+      const y0: number = y > radius ? y - radius : 0;
+      const y1: number = y + radius < h ? y + radius : h - 1;
+      const hWin: number = y1 - y0 + 1;
+      const rTop: number = y0 * stride;
+      const rBot: number = (y1 + 1) * stride;
+      const gRow: number = y * w;
       for (let x = 0; x < w; x++) {
-        const x0: number = Math.max(0, x - radius);
-        const x1: number = Math.min(w - 1, x + radius);
-        const count: number = (x1 - x0 + 1) * (y1 - y0 + 1);
-        const cBR: number = (y1 + 1) * stride + (x1 + 1);
-        const cTR: number = y0 * stride + (x1 + 1);
-        const cBL: number = (y1 + 1) * stride + x0;
-        const cTL: number = y0 * stride + x0;
+        const p: number = gRow + x;
+        const g: number = gray[p];
+        if (g < 105) {
+          // Solid dark ink guard: never hollows out bold titles, logos, or QR blocks.
+          inkMask[p] = 1;
+          continue;
+        }
+        const x0: number = x > radius ? x - radius : 0;
+        const x1: number = x + radius < w ? x + radius : w - 1;
+        const count: number = (x1 - x0 + 1) * hWin;
+        const x1Next: number = x1 + 1;
+        const cBR: number = rBot + x1Next;
+        const cTR: number = rTop + x1Next;
+        const cBL: number = rBot + x0;
+        const cTL: number = rTop + x0;
 
         const sum: number = integral[cBR] - integral[cTR] - integral[cBL] + integral[cTL];
         const sumSq: number = integralSq[cBR] - integralSq[cTR] - integralSq[cBL] + integralSq[cTL];
-        const mean: number = sum / count;
-        const variance: number = Math.max(0, sumSq / count - mean * mean);
-        const stdDev: number = Math.sqrt(variance);
+        const invCnt: number = 1.0 / count;
+        const mean: number = sum * invCnt;
+        const variance: number = sumSq * invCnt - mean * mean;
+        const stdDev: number = variance > 0 ? Math.sqrt(variance) : 0;
 
-        const g: number = gray[y * w + x];
-        // Sauvola threshold: T = mean * (1 + k * (stdDev / R - 1)), k = 0.22, R = 128
-        const thr: number = mean * (1.0 + 0.22 * (stdDev / 128.0 - 1.0));
-        let isInk: boolean = false;
-        if (g < 105) {
-          // Solid dark ink guard: never hollows out bold titles, logos, or QR blocks.
-          isInk = true;
-        } else if (stdDev < 7.5 && g > 195) {
+        if (stdDev < 7.5 && g > 195) {
           // Uniform blank paper guard: eliminates paper texture grain.
-          isInk = false;
+          inkMask[p] = 0;
         } else {
-          isInk = g < thr && mean - g > 9;
+          // Sauvola threshold: T = mean * (1 + k * (stdDev / R - 1)), k = 0.22, R = 128
+          const thr: number = mean * (0.78 + invR * stdDev);
+          inkMask[p] = g < thr && mean - g > 9 ? 1 : 0;
         }
-        inkMask[y * w + x] = isInk ? 1 : 0;
       }
     }
 
     // 1-pass isolated speckle suppression: clears stray 1px pepper dots while preserving all real strokes.
     const out: Uint8ClampedArray = new Uint8ClampedArray(w * h * 4);
+    const maxX: number = w - 1;
+    const maxY: number = h - 1;
     for (let y = 0; y < h; y++) {
+      const gRow: number = y * w;
+      const interiorY: boolean = y > 0 && y < maxY;
       for (let x = 0; x < w; x++) {
-        const p: number = y * w + x;
+        const p: number = gRow + x;
         let isInk: boolean = inkMask[p] === 1;
-        if (isInk && x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+        if (isInk && interiorY && x > 0 && x < maxX) {
           const nCount: number =
             inkMask[p - w - 1] + inkMask[p - w] + inkMask[p - w + 1] +
             inkMask[p - 1] + inkMask[p + 1] +
@@ -1072,46 +1143,55 @@ export class ImageProcessor {
     const w: number = src.width;
     const h: number = src.height;
     const norm: Uint8ClampedArray = ImageProcessor.normalizeWithMorphBg(src);
-    const out: Uint8ClampedArray = new Uint8ClampedArray(norm.length);
+    const len: number = norm.length;
 
-    for (let i = 0; i < norm.length; i += 4) {
-      let r: number = norm[i];
-      let g: number = norm[i + 1];
-      let b: number = norm[i + 2];
-
-      if (inkSaver) {
+    if (inkSaver) {
+      for (let i = 0; i < len; i += 4) {
+        const r: number = norm[i];
+        const g: number = norm[i + 1];
+        const b: number = norm[i + 2];
         const l: number = 0.299 * r + 0.587 * g + 0.114 * b;
         if (l > 205) {
-          r = 255;
-          g = 255;
-          b = 255;
+          norm[i] = 255;
+          norm[i + 1] = 255;
+          norm[i + 2] = 255;
         } else {
           // Lighten mid-tones slightly to reduce printer toner consumption.
-          r = r * 0.65 + 75;
-          g = g * 0.65 + 75;
-          b = b * 0.65 + 75;
+          const rr: number = r * 0.65 + 75;
+          const gg: number = g * 0.65 + 75;
+          const bb: number = b * 0.65 + 75;
+          norm[i] = rr >= 255 ? 255 : (rr + 0.5) | 0;
+          norm[i + 1] = gg >= 255 ? 255 : (gg + 0.5) | 0;
+          norm[i + 2] = bb >= 255 ? 255 : (bb + 0.5) | 0;
         }
-      } else {
-        const chroma: number = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
-        const minC: number = Math.min(r, Math.min(g, b));
-        if (minC > 228 && chroma < 24) {
-          r = 255;
-          g = 255;
-          b = 255;
-        } else {
-          r = (r - 128) * 1.12 + 128;
-          g = (g - 128) * 1.12 + 128;
-          b = (b - 128) * 1.12 + 128;
-        }
+        norm[i + 3] = 255;
       }
-
-      out[i] = ImageProcessor.clampByte(r);
-      out[i + 1] = ImageProcessor.clampByte(g);
-      out[i + 2] = ImageProcessor.clampByte(b);
-      out[i + 3] = 255;
+    } else {
+      for (let i = 0; i < len; i += 4) {
+        const r: number = norm[i];
+        const g: number = norm[i + 1];
+        const b: number = norm[i + 2];
+        const maxRG: number = r > g ? r : g;
+        const cMax: number = maxRG > b ? maxRG : b;
+        const minRG: number = r < g ? r : g;
+        const minC: number = minRG < b ? minRG : b;
+        if (minC > 228 && cMax - minC < 24) {
+          norm[i] = 255;
+          norm[i + 1] = 255;
+          norm[i + 2] = 255;
+        } else {
+          const rr: number = (r - 128) * 1.12 + 128;
+          const gg: number = (g - 128) * 1.12 + 128;
+          const bb: number = (b - 128) * 1.12 + 128;
+          norm[i] = rr <= 0 ? 0 : (rr >= 255 ? 255 : (rr + 0.5) | 0);
+          norm[i + 1] = gg <= 0 ? 0 : (gg >= 255 ? 255 : (gg + 0.5) | 0);
+          norm[i + 2] = bb <= 0 ? 0 : (bb >= 255 ? 255 : (bb + 0.5) | 0);
+        }
+        norm[i + 3] = 255;
+      }
     }
 
-    return { data: out, width: w, height: h };
+    return { data: norm, width: w, height: h };
   }
 
   /**
@@ -1122,25 +1202,25 @@ export class ImageProcessor {
     const base: RgbaImage = ImageProcessor.applyDeShadow(src, false);
     const w: number = base.width;
     const h: number = base.height;
+    // base.data is freshly allocated inside applyDeShadow; transform in-place to save peak RAM.
     const b: Uint8ClampedArray = base.data;
-    const out: Uint8ClampedArray = new Uint8ClampedArray(b.length);
+    const len: number = b.length;
 
-    for (let i = 0; i < b.length; i += 4) {
+    for (let i = 0; i < len; i += 4) {
       const r: number = b[i];
       const g: number = b[i + 1];
       const bl: number = b[i + 2];
       const lum: number = 0.299 * r + 0.587 * g + 0.114 * bl;
-      const sat: number = 1.24;
-      const cr: number = (lum + (r - lum) * sat - 128) * 1.18 + 131;
-      const cg: number = (lum + (g - lum) * sat - 128) * 1.18 + 131;
-      const cb: number = (lum + (bl - lum) * sat - 128) * 1.18 + 131;
-      out[i] = ImageProcessor.clampByte(cr);
-      out[i + 1] = ImageProcessor.clampByte(cg);
-      out[i + 2] = ImageProcessor.clampByte(cb);
-      out[i + 3] = 255;
+      const cr: number = (lum + (r - lum) * 1.24 - 128) * 1.18 + 131;
+      const cg: number = (lum + (g - lum) * 1.24 - 128) * 1.18 + 131;
+      const cb: number = (lum + (bl - lum) * 1.24 - 128) * 1.18 + 131;
+      b[i] = cr <= 0 ? 0 : (cr >= 255 ? 255 : (cr + 0.5) | 0);
+      b[i + 1] = cg <= 0 ? 0 : (cg >= 255 ? 255 : (cg + 0.5) | 0);
+      b[i + 2] = cb <= 0 ? 0 : (cb >= 255 ? 255 : (cb + 0.5) | 0);
+      b[i + 3] = 255;
     }
 
-    return ImageProcessor.applyUnsharpMask({ data: out, width: w, height: h }, 0.28, 3);
+    return ImageProcessor.applyUnsharpMask({ data: b, width: w, height: h }, 0.28, 3);
   }
 
   /**
@@ -1163,25 +1243,28 @@ export class ImageProcessor {
       const r: number = norm[i];
       const g: number = norm[i + 1];
       const b: number = norm[i + 2];
-      const cMax: number = Math.max(r, Math.max(g, b));
-      const cMin: number = Math.min(r, Math.min(g, b));
+      const maxRG: number = r > g ? r : g;
+      const cMax: number = maxRG > b ? maxRG : b;
+      const minRG: number = r < g ? r : g;
+      const cMin: number = minRG < b ? minRG : b;
       const chroma: number = cMax - cMin;
-      const sat: number = cMax > 24 ? chroma / cMax : 0;
-      const lum: number = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-      lumBuf[p] = lum;
+      lumBuf[p] = (0.299 * r + 0.587 * g + 0.114 * b + 0.5) | 0;
 
       // Chromatic pen ink: blue/red/green/purple ballpoint, gel pen, or highlighter.
       // Black printed ink has very low chroma (< 24) and is strictly preserved.
-      if (chroma > 28 && sat > 0.14) {
+      if (chroma > 28 && cMax > 24 && chroma > 0.14 * cMax) {
         colorMask[p] = 1;
       }
     }
 
     // 1px anti-fringe dilation around colored handwriting strokes (avoids eating into pure black text).
     const expanded: Uint8Array = new Uint8Array(colorMask);
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const p: number = y * w + x;
+    const maxY: number = h - 1;
+    const maxX: number = w - 1;
+    for (let y = 1; y < maxY; y++) {
+      const rowBase: number = y * w;
+      for (let x = 1; x < maxX; x++) {
+        const p: number = rowBase + x;
         if (colorMask[p] === 1 || lumBuf[p] < 65) {
           continue;
         }
@@ -1196,30 +1279,27 @@ export class ImageProcessor {
       }
     }
 
-    const out: Uint8ClampedArray = new Uint8ClampedArray(norm.length);
-    for (let p = 0; p < total; p++) {
-      const oi: number = p * 4;
-      if (expanded[p] === 1) {
-        out[oi] = 255;
-        out[oi + 1] = 255;
-        out[oi + 2] = 255;
-        out[oi + 3] = 255;
-        continue;
+    // Precompute 256-entry anti-aliased ink luminance ramp LUT (erases faint gray pencil >= 146).
+    const inkLut: Uint8Array = new Uint8Array(256);
+    for (let l = 0; l < 256; l++) {
+      if (l < 146) {
+        const t: number = Math.max(0, Math.min(1, (l - 42) / 104));
+        inkLut[l] = ImageProcessor.clampByte(18 + t * t * 237);
+      } else {
+        inkLut[l] = 255;
       }
-      const lum: number = lumBuf[p];
-      let v: number = 255;
-      if (lum < 146) {
-        // Restore crisp printed black text with smooth anti-aliased edge ramp (erases faint gray pencil >= 146).
-        const t: number = Math.max(0, Math.min(1, (lum - 42) / 104));
-        v = ImageProcessor.clampByte(18 + t * t * 237);
-      }
-      out[oi] = v;
-      out[oi + 1] = v;
-      out[oi + 2] = v;
-      out[oi + 3] = 255;
     }
 
-    return ImageProcessor.applyUnsharpMask({ data: out, width: w, height: h }, 0.22, 4);
+    for (let p = 0; p < total; p++) {
+      const oi: number = p * 4;
+      const v: number = expanded[p] === 1 ? 255 : inkLut[lumBuf[p]];
+      norm[oi] = v;
+      norm[oi + 1] = v;
+      norm[oi + 2] = v;
+      norm[oi + 3] = 255;
+    }
+
+    return ImageProcessor.applyUnsharpMask({ data: norm, width: w, height: h }, 0.22, 4);
   }
 
   /**
@@ -1231,71 +1311,99 @@ export class ImageProcessor {
     const w: number = src.width;
     const h: number = src.height;
     const norm: Uint8ClampedArray = ImageProcessor.normalizeWithMorphBg(src);
-    const out: Uint8ClampedArray = new Uint8ClampedArray(norm.length);
+    const len: number = norm.length;
 
-    for (let i = 0; i < norm.length; i += 4) {
+    // Precompute 256-entry gamma-1.24 LUT (eliminates 3x Math.pow per pixel on 4.3MP scans).
+    const gammaLut: Uint8Array = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      gammaLut[v] = ImageProcessor.clampByte(Math.pow(v / 255.0, 1.24) * 255.0);
+    }
+
+    for (let i = 0; i < len; i += 4) {
       const r: number = norm[i];
       const g: number = norm[i + 1];
       const b: number = norm[i + 2];
-      const cMax: number = Math.max(r, Math.max(g, b));
-      const cMin: number = Math.min(r, Math.min(g, b));
+      const maxRG: number = r > g ? r : g;
+      const cMax: number = maxRG > b ? maxRG : b;
+      const minRG: number = r < g ? r : g;
+      const cMin: number = minRG < b ? minRG : b;
       const chroma: number = cMax - cMin;
       const lum: number = 0.299 * r + 0.587 * g + 0.114 * b;
 
       if (lum > 220 && chroma < 24) {
-        out[i] = 255;
-        out[i + 1] = 255;
-        out[i + 2] = 255;
-        out[i + 3] = 255;
+        norm[i] = 255;
+        norm[i + 1] = 255;
+        norm[i + 2] = 255;
+        norm[i + 3] = 255;
         continue;
       }
 
       // Deepen faint dry-erase marker ink & boost vividness (Rec.601 luminance-preserving).
       const sat: number = chroma > 18 ? 1.52 : 1.08;
-      let sr: number = lum + (r - lum) * sat;
-      let sg: number = lum + (g - lum) * sat;
-      let sb: number = lum + (b - lum) * sat;
+      const sr: number = lum + (r - lum) * sat;
+      const sg: number = lum + (g - lum) * sat;
+      const sb: number = lum + (b - lum) * sat;
 
-      // Darken strokes slightly for crisp readability against pure white board.
-      const dr: number = Math.pow(Math.max(0, Math.min(1, sr / 255)), 1.24) * 255;
-      const dg: number = Math.pow(Math.max(0, Math.min(1, sg / 255)), 1.24) * 255;
-      const db: number = Math.pow(Math.max(0, Math.min(1, sb / 255)), 1.24) * 255;
+      const ir: number = sr <= 0 ? 0 : (sr >= 255 ? 255 : (sr + 0.5) | 0);
+      const ig: number = sg <= 0 ? 0 : (sg >= 255 ? 255 : (sg + 0.5) | 0);
+      const ib: number = sb <= 0 ? 0 : (sb >= 255 ? 255 : (sb + 0.5) | 0);
 
-      out[i] = ImageProcessor.clampByte(dr);
-      out[i + 1] = ImageProcessor.clampByte(dg);
-      out[i + 2] = ImageProcessor.clampByte(db);
-      out[i + 3] = 255;
+      norm[i] = gammaLut[ir];
+      norm[i + 1] = gammaLut[ig];
+      norm[i + 2] = gammaLut[ib];
+      norm[i + 3] = 255;
     }
 
-    return ImageProcessor.applyUnsharpMask({ data: out, width: w, height: h }, 0.35, 3);
+    return ImageProcessor.applyUnsharpMask({ data: norm, width: w, height: h }, 0.35, 3);
   }
 
   /**
    * Edge-preserving 3x3 unsharp mask: sharpens printed/handwritten strokes while ignoring tiny paper grain.
    */
   private static applyUnsharpMask(src: RgbaImage, strength: number, threshold: number): RgbaImage {
-    if (strength <= 0.01) {
+    if (strength <= 0.01 || src.width < 3 || src.height < 3) {
       return src;
     }
     const w: number = src.width;
     const h: number = src.height;
     const inp: Uint8ClampedArray = src.data;
     const out: Uint8ClampedArray = new Uint8ClampedArray(inp);
+    const scale: number = strength * 2.2;
+    const negThreshold: number = -threshold;
+    const rowStride: number = w * 4;
+    const maxY: number = h - 1;
+    const maxX: number = w - 1;
 
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const idx: number = (y * w + x) * 4;
-        const up: number = ((y - 1) * w + x) * 4;
-        const dn: number = ((y + 1) * w + x) * 4;
-        const lt: number = (y * w + (x - 1)) * 4;
-        const rt: number = (y * w + (x + 1)) * 4;
-        for (let c = 0; c < 3; c++) {
-          const avg: number = (inp[up + c] + inp[dn + c] + inp[lt + c] + inp[rt + c]) * 0.25;
-          const diff: number = inp[idx + c] - avg;
-          if (Math.abs(diff) >= threshold) {
-            out[idx + c] = ImageProcessor.clampByte(inp[idx + c] + diff * strength * 2.2);
-          }
+    for (let y = 1; y < maxY; y++) {
+      let idx: number = (y * w + 1) * 4;
+      for (let x = 1; x < maxX; x++) {
+        const up: number = idx - rowStride;
+        const dn: number = idx + rowStride;
+        const lt: number = idx - 4;
+        const rt: number = idx + 4;
+
+        const r0: number = inp[idx];
+        const dr: number = r0 - (inp[up] + inp[dn] + inp[lt] + inp[rt]) * 0.25;
+        if (dr >= threshold || dr <= negThreshold) {
+          const vr: number = r0 + dr * scale;
+          out[idx] = vr <= 0 ? 0 : (vr >= 255 ? 255 : (vr + 0.5) | 0);
         }
+
+        const g0: number = inp[idx + 1];
+        const dg: number = g0 - (inp[up + 1] + inp[dn + 1] + inp[lt + 1] + inp[rt + 1]) * 0.25;
+        if (dg >= threshold || dg <= negThreshold) {
+          const vg: number = g0 + dg * scale;
+          out[idx + 1] = vg <= 0 ? 0 : (vg >= 255 ? 255 : (vg + 0.5) | 0);
+        }
+
+        const b0: number = inp[idx + 2];
+        const db: number = b0 - (inp[up + 2] + inp[dn + 2] + inp[lt + 2] + inp[rt + 2]) * 0.25;
+        if (db >= threshold || db <= negThreshold) {
+          const vb: number = b0 + db * scale;
+          out[idx + 2] = vb <= 0 ? 0 : (vb >= 255 ? 255 : (vb + 0.5) | 0);
+        }
+
+        idx += 4;
       }
     }
     return { data: out, width: w, height: h };
@@ -1311,11 +1419,20 @@ export class ImageProcessor {
    * 所有参数均为 0 时零拷贝直接返回原图。
    */
   public static applyColorTune(src: RgbaImage, tune: ImageTuneParams): RgbaImage {
-    const bVal: number = Math.max(-50, Math.min(50, Math.round(tune.brightness)));
-    const cVal: number = Math.max(-50, Math.min(50, Math.round(tune.contrast)));
-    const wVal: number = Math.max(-50, Math.min(50, Math.round(tune.warmth)));
-    const sVal: number = Math.max(-50, Math.min(50, Math.round(tune.saturation)));
-    const shVal: number = Math.max(0, Math.min(100, Math.round(tune.sharpness)));
+    if (src.width <= 0 || src.height <= 0 || src.data.length < src.width * src.height * 4) {
+      return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
+    }
+    const safeB: number = Number.isFinite(tune.brightness) ? tune.brightness : 0;
+    const safeC: number = Number.isFinite(tune.contrast) ? tune.contrast : 0;
+    const safeW: number = Number.isFinite(tune.warmth) ? tune.warmth : 0;
+    const safeS: number = Number.isFinite(tune.saturation) ? tune.saturation : 0;
+    const safeSh: number = Number.isFinite(tune.sharpness) ? tune.sharpness : 0;
+
+    const bVal: number = Math.max(-50, Math.min(50, Math.round(safeB)));
+    const cVal: number = Math.max(-50, Math.min(50, Math.round(safeC)));
+    const wVal: number = Math.max(-50, Math.min(50, Math.round(safeW)));
+    const sVal: number = Math.max(-50, Math.min(50, Math.round(safeS)));
+    const shVal: number = Math.max(0, Math.min(100, Math.round(safeSh)));
 
     if (bVal === 0 && cVal === 0 && wVal === 0 && sVal === 0 && shVal === 0) {
       return src;
@@ -1343,25 +1460,39 @@ export class ImageProcessor {
       const rWarm: number = wVal * 0.65;
       const gWarm: number = wVal * 0.12;
       const bWarm: number = -wVal * 0.78;
-      // Saturation: -50 -> 0.0 (grayscale), 0 -> 1.0, +50 -> 2.0
-      const satFactor: number = 1.0 + sVal / 50;
 
-      for (let i = 0; i < len; i += 4) {
-        let r: number = lut[data[i]] + rWarm;
-        let g: number = lut[data[i + 1]] + gWarm;
-        let bl: number = lut[data[i + 2]] + bWarm;
-
-        if (sVal !== 0) {
-          const lum: number = 0.299 * r + 0.587 * g + 0.114 * bl;
-          r = lum + (r - lum) * satFactor;
-          g = lum + (g - lum) * satFactor;
-          bl = lum + (bl - lum) * satFactor;
+      if (sVal === 0) {
+        // Pre-baked channel byte LUTs when saturation is untouched: 3 array lookups per pixel!
+        const rLut: Uint8Array = new Uint8Array(256);
+        const gLut: Uint8Array = new Uint8Array(256);
+        const bLut: Uint8Array = new Uint8Array(256);
+        for (let v = 0; v < 256; v++) {
+          rLut[v] = ImageProcessor.clampByte(lut[v] + rWarm);
+          gLut[v] = ImageProcessor.clampByte(lut[v] + gWarm);
+          bLut[v] = ImageProcessor.clampByte(lut[v] + bWarm);
         }
-
-        out[i] = ImageProcessor.clampByte(r);
-        out[i + 1] = ImageProcessor.clampByte(g);
-        out[i + 2] = ImageProcessor.clampByte(bl);
-        out[i + 3] = data[i + 3];
+        for (let i = 0; i < len; i += 4) {
+          out[i] = rLut[data[i]];
+          out[i + 1] = gLut[data[i + 1]];
+          out[i + 2] = bLut[data[i + 2]];
+          out[i + 3] = data[i + 3];
+        }
+      } else {
+        // Saturation: -50 -> 0.0 (grayscale), 0 -> 1.0, +50 -> 2.0
+        const satFactor: number = 1.0 + sVal / 50;
+        for (let i = 0; i < len; i += 4) {
+          const r0: number = lut[data[i]] + rWarm;
+          const g0: number = lut[data[i + 1]] + gWarm;
+          const b0: number = lut[data[i + 2]] + bWarm;
+          const lum: number = 0.299 * r0 + 0.587 * g0 + 0.114 * b0;
+          const r: number = lum + (r0 - lum) * satFactor;
+          const g: number = lum + (g0 - lum) * satFactor;
+          const bl: number = lum + (b0 - lum) * satFactor;
+          out[i] = r <= 0 ? 0 : (r >= 255 ? 255 : (r + 0.5) | 0);
+          out[i + 1] = g <= 0 ? 0 : (g >= 255 ? 255 : (g + 0.5) | 0);
+          out[i + 2] = bl <= 0 ? 0 : (bl >= 255 ? 255 : (bl + 0.5) | 0);
+          out[i + 3] = data[i + 3];
+        }
       }
       current = { data: out, width: w, height: h };
     }
@@ -1382,7 +1513,7 @@ export class ImageProcessor {
     const tune: ImageTuneParams = createDefaultTune();
     const w: number = src.width;
     const h: number = src.height;
-    if (w < 16 || h < 16) {
+    if (w < 16 || h < 16 || src.data.length < w * h * 4) {
       return tune;
     }
 
@@ -1496,7 +1627,7 @@ export class ImageProcessor {
   }
 
   public static clampByte(value: number): number {
-    if (value <= 0) {
+    if (!Number.isFinite(value) || value <= 0) {
       return 0;
     }
     if (value >= 255) {

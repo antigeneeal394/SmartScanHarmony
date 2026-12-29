@@ -119,10 +119,17 @@ export class PdfGenerator {
 
     for (let i = 0; i < totalPages; i++) {
       const item: PdfImageInput = images[i];
+      if (!item.jpegBytes || item.jpegBytes.length === 0) {
+        throw new Error(`Cannot embed empty JPEG stream at page ${i + 1}`);
+      }
       const parsed: JpegDimensions | null = PdfGenerator.parseJpegDimensions(item.jpegBytes);
-      const imgW: number = item.width && item.width > 0 ? item.width : (parsed ? parsed.width : 1240);
-      const imgH: number = item.height && item.height > 0 ? item.height : (parsed ? parsed.height : 1754);
-      const colorSpace: string = parsed && parsed.components === 1 ? '/DeviceGray' : '/DeviceRGB';
+      const validW: boolean = item.width !== undefined && Number.isFinite(item.width) && item.width > 0;
+      const validH: boolean = item.height !== undefined && Number.isFinite(item.height) && item.height > 0;
+      const imgW: number = validW ? Math.round(item.width as number) : (parsed ? parsed.width : 1240);
+      const imgH: number = validH ? Math.round(item.height as number) : (parsed ? parsed.height : 1754);
+      const colorSpace: string = parsed && parsed.components === 1
+        ? '/DeviceGray'
+        : (parsed && parsed.components === 4 ? '/DeviceCMYK' : '/DeviceRGB');
 
       const imgHeader: Uint8Array = PdfGenerator.asciiBytes(
         `<< /Type /XObject /Subtype /Image /Width ${imgW} /Height ${imgH} ` +
@@ -136,8 +143,13 @@ export class PdfGenerator {
       let pageW: number = AppConstants.A4_WIDTH_PT;
       let pageH: number = AppConstants.A4_HEIGHT_PT;
       if (options.pageSize === PdfPageSize.LETTER) {
-        pageW = AppConstants.LETTER_WIDTH_PT;
-        pageH = AppConstants.LETTER_HEIGHT_PT;
+        if (imgW > imgH * 1.15) {
+          pageW = AppConstants.LETTER_HEIGHT_PT;
+          pageH = AppConstants.LETTER_WIDTH_PT;
+        } else {
+          pageW = AppConstants.LETTER_WIDTH_PT;
+          pageH = AppConstants.LETTER_HEIGHT_PT;
+        }
       } else if (options.pageSize === PdfPageSize.FIT_IMAGE) {
         const scaleFit: number = Math.min(AppConstants.A4_WIDTH_PT / imgW, 1.0);
         pageW = Math.max(144, imgW * scaleFit);

@@ -87,7 +87,7 @@ export class OcrFormatter {
   public static extractEntities(text: string): ExtractedEntities {
     const phones: string[] = OcrFormatter.uniqueMatches(
       text,
-      /(?:\+?86[\-\s]?)?1[3-9]\d{9}|\b\d{3,4}-\d{7,8}\b/g
+      /(?:(?:\+86|\b86)[\-\s]?|\b)1[3-9]\d{9}(?!\d)|\b\d{3,4}-\d{7,8}(?!\d)/g
     );
     const emails: string[] = OcrFormatter.uniqueMatches(
       text,
@@ -99,7 +99,7 @@ export class OcrFormatter {
     );
     const dates: string[] = OcrFormatter.uniqueMatches(
       text,
-      /\b\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?\b/g
+      /\b\d{4}(?:年\d{1,2}月\d{1,2}日?|[.\-/]\d{1,2}[.\-/]\d{1,2})(?!\d)/g
     );
     return { phones, emails, urls, dates };
   }
@@ -133,8 +133,8 @@ export class OcrFormatter {
       if (line.length === 0) {
         continue;
       }
-      // 去掉常见前缀序号 / 项目符号
-      line = line.replace(/^[#•·*\-—_=]+/, '').replace(/^\d+[.、)）]\s*/, '').trim();
+      // 去掉常见前缀序号 / 项目符号（如 "## 1. 标题"）
+      line = line.replace(/^[#•·*\-—_=\s]+/, '').replace(/^\d+[.、)）]\s*/, '').trim();
       // 去掉文件名非法字符与多余空格
       line = line.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
       // 去掉首尾标点

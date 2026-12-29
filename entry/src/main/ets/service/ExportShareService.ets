@@ -121,7 +121,8 @@ export class ExportShareService {
         includePageNumbers: settings.includePageNumbers,
         author: '智扫扫描 SmartScan'
       };
-      const safeTitle: string = doc.title.replace(/[\\/:*?"<>|]/g, '_').substring(0, 64);
+      const cleanedTitle: string = doc.title.replace(/[\\/:*?"<>|]/g, '_').trim().substring(0, 64);
+      const safeTitle: string = cleanedTitle.length > 0 ? cleanedTitle : 'scan';
       const suffix: string = compression === PdfCompressionLevel.HIGH ? '' : `_${compression}`;
       const outPath: string = StorageService.buildExportFilePath(`${safeTitle}${suffix}_${Date.now()}.pdf`);
       const sizeResult: Object = await taskpool.execute(buildPdfFileTask, paths, widths, heights, options, outPath);
@@ -154,7 +155,8 @@ export class ExportShareService {
       const p = doc.pages[i];
       paths.push(p.processedPath.length > 0 ? p.processedPath : p.originalPath);
     }
-    const safeTitle: string = doc.title.replace(/[\\/:*?"<>|]/g, '_').substring(0, 64);
+    const cleanedTitle: string = doc.title.replace(/[\\/:*?"<>|]/g, '_').trim().substring(0, 64);
+    const safeTitle: string = cleanedTitle.length > 0 ? cleanedTitle : 'scan';
     const outPath: string = StorageService.buildExportFilePath(`${safeTitle}_long_${Date.now()}.jpg`);
     const out: ProcessedScanOutput = await ImageIOService.stitchPagesToLongImage(paths, outPath, quality);
     return {
@@ -265,8 +267,13 @@ export class ExportShareService {
     if (!ExportShareService.checkCap(PASTEBOARD_SYSCAP)) {
       throw new Error('当前设备不支持剪贴板服务');
     }
-    const pasteData: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
-    const systemPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
-    await systemPasteboard.setData(pasteData);
+    try {
+      const pasteData: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+      const systemPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+      await systemPasteboard.setData(pasteData);
+    } catch (err) {
+      Logger.error('ExportShareService', `copyTextToClipboard failed: ${JSON.stringify(err)}`);
+      throw new Error('复制到剪贴板失败');
+    }
   }
 }

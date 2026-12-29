@@ -16,7 +16,8 @@ export class IdCardComposer {
     canvasWidth: number = 1240,
     watermarkLines: boolean = false
   ): RgbaImage {
-    const w: number = Math.max(400, canvasWidth);
+    const safeCanvasW: number = Number.isFinite(canvasWidth) ? canvasWidth : 1240;
+    const w: number = Math.max(400, Math.round(safeCanvasW));
     const h: number = Math.round((w * IdCardComposer.A4_HEIGHT_MM) / IdCardComposer.A4_WIDTH_MM);
     const data: Uint8ClampedArray = new Uint8ClampedArray(w * h * 4);
     // Pure white A4 sheet
@@ -68,6 +69,9 @@ export class IdCardComposer {
     boxW: number,
     boxH: number
   ): void {
+    if (src.width <= 0 || src.height <= 0 || src.data.length < src.width * src.height * 4) {
+      return;
+    }
     // Aspect-fit inside target card rectangle while keeping clean white margins.
     const ratio: number = Math.min(boxW / src.width, boxH / src.height);
     const drawW: number = Math.max(1, Math.round(src.width * ratio));
@@ -152,8 +156,12 @@ export class IdCardComposer {
     boxW: number,
     boxH: number
   ): void {
-    for (let y = oy + 2; y < oy + boxH - 2; y++) {
-      for (let x = ox + 2; x < ox + boxW - 2; x++) {
+    const yStart: number = Math.max(0, oy + 2);
+    const yEnd: number = Math.min(dstH, oy + boxH - 2);
+    const xStart: number = Math.max(0, ox + 2);
+    const xEnd: number = Math.min(dstW, ox + boxW - 2);
+    for (let y = yStart; y < yEnd; y++) {
+      for (let x = xStart; x < xEnd; x++) {
         const i: number = (y * dstW + x) * 4;
         dst[i] = 244;
         dst[i + 1] = 246;
@@ -172,8 +180,12 @@ export class IdCardComposer {
     boxW: number,
     boxH: number
   ): void {
-    for (let y = oy; y < oy + boxH; y++) {
-      for (let x = ox; x < ox + boxW; x++) {
+    const yStart: number = Math.max(0, oy);
+    const yEnd: number = Math.min(dstH, oy + boxH);
+    const xStart: number = Math.max(0, ox);
+    const xEnd: number = Math.min(dstW, ox + boxW);
+    for (let y = yStart; y < yEnd; y++) {
+      for (let x = xStart; x < xEnd; x++) {
         if ((x + y) % 44 < 2) {
           const i: number = (y * dstW + x) * 4;
           dst[i] = ImageProcessor.clampByte(dst[i] * 0.85 + 32);

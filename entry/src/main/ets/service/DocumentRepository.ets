@@ -13,6 +13,7 @@ import {
   cloneDocument,
   clonePage,
   cloneSignature,
+  cloneTune,
   createDefaultSettings,
   defaultScanTitle,
   generateId
@@ -72,7 +73,9 @@ export class DocumentRepository {
       const sigRaw: string = (await this.prefs.get(AppConstants.PREF_KEY_SIGNATURES, '')) as string;
       if (sigRaw.length > 2) {
         const parsedSigs: SavedSignature[] = JSON.parse(sigRaw) as SavedSignature[];
-        this.signatures = parsedSigs.slice(0, AppConstants.MAX_SAVED_SIGNATURES);
+        if (Array.isArray(parsedSigs)) {
+          this.signatures = parsedSigs.slice(0, AppConstants.MAX_SAVED_SIGNATURES);
+        }
       }
     } catch (err) {
       Logger.warn('DocumentRepository', `load settings fallback defaults: ${JSON.stringify(err)}`);
@@ -114,11 +117,13 @@ export class DocumentRepository {
       }
       if (legacyDocs.length > 2) {
         const docs: ScanDocument[] = JSON.parse(legacyDocs) as ScanDocument[];
-        await this.store.upsertDocuments(docs);
+        if (Array.isArray(docs) && docs.length > 0) {
+          await this.store.upsertDocuments(docs);
+        }
       }
       if (legacyFolders.length > 2) {
         const folders: ScanFolder[] = JSON.parse(legacyFolders) as ScanFolder[];
-        if (folders.length > 0) {
+        if (Array.isArray(folders) && folders.length > 0) {
           await this.store.replaceFolders(folders);
         }
       }
@@ -176,7 +181,12 @@ export class DocumentRepository {
   }
 
   public getFolders(): ScanFolder[] {
-    return this.folders.slice();
+    const copy: ScanFolder[] = [];
+    for (let i = 0; i < this.folders.length; i++) {
+      const f: ScanFolder = this.folders[i];
+      copy.push({ id: f.id, name: f.name, colorHex: f.colorHex });
+    }
+    return copy;
   }
 
   public getFolderName(folderId: string): string {
@@ -189,15 +199,26 @@ export class DocumentRepository {
   }
 
   public async addFolder(name: string, colorHex: string = '#0A9E7D'): Promise<ScanFolder> {
+    const trimmed: string = name.trim();
+    if (trimmed.length === 0) {
+      const fallback: ScanFolder = this.folders[0];
+      return { id: fallback.id, name: fallback.name, colorHex: fallback.colorHex };
+    }
+    for (let i = 0; i < this.folders.length; i++) {
+      if (this.folders[i].name === trimmed) {
+        const existing: ScanFolder = this.folders[i];
+        return { id: existing.id, name: existing.name, colorHex: existing.colorHex };
+      }
+    }
     const folder: ScanFolder = {
       id: generateId('fld'),
-      name: name.trim(),
+      name: trimmed,
       colorHex: colorHex
     };
     this.folders.push(folder);
     await this.store.replaceFolders(this.folders);
     this.bumpDocsVersion();
-    return folder;
+    return { id: folder.id, name: folder.name, colorHex: folder.colorHex };
   }
 
   public getSettings(): AppSettings {
@@ -233,13 +254,12 @@ export class DocumentRepository {
     this.bumpSettingsVersion();
   }
 
-  /** PDF 相关设置（纸张 / 水印 / 页码）变化后，清空各文档缓存的 PDF 路径，分享时会按新设置重新生成。 */
+  /** PDF 相关设置（纸张 / 水印 / 页码）变化后，删除并清空各文档缓存的 PDF，分享时会按新设置重新生成。 */
   private async invalidateCachedPdfs(): Promise<void> {
     const changed: ScanDocument[] = [];
     for (let i = 0; i < this.documents.length; i++) {
       const doc: ScanDocument = this.documents[i];
-      if (doc.pdfPath.length > 0) {
-        doc.pdfPath = '';
+      if (this.clearDocPdfCache(doc)) {
         changed.push(doc);
       }
     }
@@ -362,7 +382,7 @@ export class DocumentRepository {
       doc.pages.push(clonePage(newPages[i]));
     }
     doc.updatedAt = Date.now();
-    doc.pdfPath = '';
+    this.clearDocPdfCache(doc);
     await this.store.upsertDocument(doc);
     this.bumpDocsVersion();
     return cloneDocument(doc);
@@ -375,12 +395,24 @@ export class DocumentRepository {
     }
     for (let i = 0; i < doc.pages.length; i++) {
       if (doc.pages[i].id === updatedPage.id) {
+        const oldProcessedPath: string = doc.pages[i].processedPath;
+        const oldOriginalPath: string = doc.pages[i].originalPath;
         doc.pages[i] = clonePage(updatedPage);
+        // 清理被替换的旧增强图（保留原图供随时重裁剪，且跳过仍被其他文档/页面引用的共享路径）
+        if (
+          oldProcessedPath.length > 0 &&
+          oldProcessedPath !== oldOriginalPath &&
+          oldProcessedPath !== updatedPage.originalPath &&
+          oldProcessedPath !== updatedPage.processedPath &&
+          !this.isPathReferencedElsewhere(oldProcessedPath, docId, updatedPage.id)
+        ) {
+          StorageService.deleteFileSafe(oldProcessedPath);
+        }
         break;
       }
     }
     doc.updatedAt = Date.now();
-    doc.pdfPath = '';
+    this.clearDocPdfCache(doc);
     await this.store.upsertDocument(doc);
     this.bumpDocsVersion();
   }
@@ -412,7 +444,7 @@ export class DocumentRepository {
     const moved: ScanPage = doc.pages.splice(fromIndex, 1)[0];
     doc.pages.splice(toIndex, 0, moved);
     doc.updatedAt = Date.now();
-    doc.pdfPath = '';
+    this.clearDocPdfCache(doc);
     await this.store.upsertDocument(doc);
     this.bumpDocsVersion();
   }
@@ -446,7 +478,7 @@ export class DocumentRepository {
       }
     }
     doc.updatedAt = Date.now();
-    doc.pdfPath = '';
+    this.clearDocPdfCache(doc);
     await this.store.upsertDocument(doc);
     this.bumpDocsVersion();
   }
@@ -510,6 +542,32 @@ export class DocumentRepository {
     this.bumpSettingsVersion();
   }
 
+  /** 安全删除文档已缓存的导出 PDF 并清空路径字段，避免 exports/ 目录残留孤立 PDF。 */
+  private clearDocPdfCache(doc: ScanDocument): boolean {
+    const oldPdf: string = doc.pdfPath;
+    if (oldPdf.length === 0) {
+      return false;
+    }
+    doc.pdfPath = '';
+    if (!this.isPdfReferencedElsewhere(oldPdf, doc.id)) {
+      StorageService.deleteFileSafe(oldPdf);
+    }
+    return true;
+  }
+
+  private isPdfReferencedElsewhere(pdfPath: string, excludeDocId: string): boolean {
+    if (pdfPath.length === 0) {
+      return false;
+    }
+    for (let i = 0; i < this.documents.length; i++) {
+      const d: ScanDocument = this.documents[i];
+      if (d.id !== excludeDocId && d.pdfPath === pdfPath) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** 检查路径是否仍被其他页面/文档引用（避免多文档合并后删除源文档导致新文档丢图）。 */
   private isPathReferencedElsewhere(filePath: string, excludeDocId: string, excludePageId: string): boolean {
     if (filePath.length === 0) {
@@ -553,18 +611,21 @@ export class DocumentRepository {
     }
     doc.pages = remaining;
     doc.updatedAt = Date.now();
-    doc.pdfPath = '';
+    this.clearDocPdfCache(doc);
     await this.store.upsertDocument(doc);
     this.bumpDocsVersion();
   }
 
   public async renameDocument(docId: string, newTitle: string): Promise<void> {
     const doc: ScanDocument | null = this.findDocument(docId);
-    if (doc === null || newTitle.trim().length === 0) {
+    const trimmed: string = newTitle.trim();
+    if (doc === null || trimmed.length === 0 || doc.title === trimmed) {
       return;
     }
-    doc.title = newTitle.trim();
+    doc.title = trimmed;
     doc.updatedAt = Date.now();
+    // 标题变更后清理旧 PDF 缓存，确保下次导出/分享的文件名与 PDF 元数据标题保持一致
+    this.clearDocPdfCache(doc);
     await this.store.upsertDocument(doc);
     this.bumpDocsVersion();
   }
@@ -596,7 +657,11 @@ export class DocumentRepository {
     if (doc === null) {
       return;
     }
+    const oldPdf: string = doc.pdfPath;
     doc.pdfPath = pdfPath;
+    if (oldPdf.length > 0 && oldPdf !== pdfPath && !this.isPdfReferencedElsewhere(oldPdf, doc.id)) {
+      StorageService.deleteFileSafe(oldPdf);
+    }
     await this.store.upsertDocument(doc);
     this.bumpDocsVersion();
   }
@@ -614,7 +679,7 @@ export class DocumentRepository {
             StorageService.deleteFileSafe(doc.pages[p].originalPath);
           }
         }
-        StorageService.deleteFileSafe(doc.pdfPath);
+        this.clearDocPdfCache(doc);
       } else {
         next.push(doc);
       }
@@ -646,7 +711,8 @@ export class DocumentRepository {
           filter: src.filter,
           corners: cloneCorners(src.corners),
           ocrText: src.ocrText,
-          createdAt: Date.now()
+          createdAt: Date.now(),
+          tune: cloneTune(src.tune)
         });
       }
     }
@@ -681,6 +747,7 @@ export class DocumentRepository {
     }
     await this.store.clearAll();
     await StorageService.clearExportsCacheAsync();
+    await StorageService.clearScansDirAsync();
     this.bumpDocsVersion();
     this.bumpSettingsVersion();
   }

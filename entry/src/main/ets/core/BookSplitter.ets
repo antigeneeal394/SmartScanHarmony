@@ -93,7 +93,8 @@ export class BookSplitter {
     if (w < 16 || h < 16) {
       return [src];
     }
-    const clampedRatio: number = Math.max(0.25, Math.min(0.75, splitRatio));
+    const safeRatio: number = Number.isFinite(splitRatio) ? splitRatio : 0.5;
+    const clampedRatio: number = Math.max(0.25, Math.min(0.75, safeRatio));
     const splitX: number = Math.max(4, Math.min(w - 4, Math.round(w * clampedRatio)));
 
     let leftPage: RgbaImage = BookSplitter.cropHorizontal(src, 0, splitX);
@@ -125,7 +126,8 @@ export class BookSplitter {
   ): RgbaImage {
     const w: number = page.width;
     const h: number = page.height;
-    const alpha: number = Math.max(0, Math.min(0.45, strength));
+    const safeStrength: number = Number.isFinite(strength) ? strength : 0.24;
+    const alpha: number = Math.max(0, Math.min(0.45, safeStrength));
     if (w < 24 || h < 8 || alpha < 0.01) {
       return page;
     }
