@@ -6,13 +6,17 @@ import { UiFeedback } from '../common/UiFeedback';
 import {
   CropEnhanceRouteParam,
   DocumentDetailRouteParam,
+  ImageTuneParams,
   QuadCorners,
   ScanFilterType,
   ScanPage,
   cloneCorners,
+  cloneTune,
   createDefaultCorners,
+  createDefaultTune,
   defaultScanTitle,
-  generateId
+  generateId,
+  isDefaultTune
 } from '../model/ScanModels';
 import { RgbaImage } from '../core/ImageProcessor';
 import { DocumentRepository } from '../service/DocumentRepository';
@@ -25,15 +29,24 @@ interface DraftPageItem {
   corners: QuadCorners;
   rotation: number;
   filter: ScanFilterType;
-  brightness: number;
-  contrast: number;
+  tune: ImageTuneParams;
   naturalWidth: number;
   naturalHeight: number;
 }
 
+const TUNE_TAB_BRIGHTNESS: number = 0;
+const TUNE_TAB_CONTRAST: number = 1;
+const TUNE_TAB_WARMTH: number = 2;
+const TUNE_TAB_SATURATION: number = 3;
+const TUNE_TAB_SHARPNESS: number = 4;
+const TUNE_TAB_ANGLE: number = 5;
+
 /**
- * Interactive 4-point perspective crop, rotation, 6-mode filter enhancement,
- * and manual brightness/contrast fine-tuning editor.
+ * Interactive offline AI document editor:
+ * - Step 0: 3-stage offline AI 4-point edge detection, manual perspective handles, 90° rotation
+ * - Step 1: 6 white-balanced scan filters, one-tap offline AI Optimize (auto-deskew + brighten + de-yellow),
+ *           6-axis color & straighten tuning (brightness/contrast/warmth/saturation/sharpness/fineAngle),
+ *           and press-and-hold original comparison.
  */
 @Component
 export struct CropEnhancePage {
@@ -48,30 +61,35 @@ export struct CropEnhancePage {
   };
 
   /**
-   * 草稿数据不直接参与 UI 渲染，使用普通成员变量即可（状态管理最佳实践：
-   * 非 UI 相关数据不要用 @State 装饰，避免无意义的代理开销；且 @State 数组元素属性的修改本就不会触发刷新）。
+   * 草稿数据不直接参与 UI 渲染，使用普通成员变量即可（避免无意义的深度代理开销）。
    * UI 只依赖 draftCount 与 active* 系列状态变量。
    */
   private drafts: DraftPageItem[] = [];
   private tuneTimer: number = -1;
   private initTimer: number = -1;
   private disposed: boolean = false;
-  /** 预览源图内存缓存：同一页切换 6 种滤镜和滑动微调时跳过磁盘 JPEG 解码，切换丝滑无卡顿。 */
+  /** 预览源图内存缓存：同一页切换滤镜、调色与拉直时跳过磁盘 JPEG 解码，交互丝滑无卡顿。 */
   private cachedPreviewPath: string = '';
   private cachedPreviewSrc: RgbaImage | null = null;
-  /** 递增序号：快速连点滤镜时自动丢弃旧任务结果，杜绝画面回跳与 PixelMap 泄漏。 */
+  /** 递增序号：快速连点滤镜/拖动滑块时自动丢弃旧任务结果，杜绝画面回跳与 PixelMap 泄漏。 */
   private previewSeq: number = 0;
   @State draftCount: number = 0;
   @State currentIndex: number = 0;
   /** 用户是否做过任何编辑（用于返回时的放弃确认）。 */
   private dirty: boolean = false;
-  @State stepMode: number = 0; // 0 = 裁剪矫正, 1 = 滤镜增强
+  @State stepMode: number = 0; // 0 = 透视裁剪矫正, 1 = 滤镜与 AI 调色
   @State activeCorners: QuadCorners = createDefaultCorners();
   @State activeFilter: ScanFilterType = ScanFilterType.ENHANCED;
   @State activeRotation: number = 0;
   @State activeBrightness: number = 0;
   @State activeContrast: number = 0;
+  @State activeWarmth: number = 0;
+  @State activeSaturation: number = 0;
+  @State activeSharpness: number = 0;
+  @State activeFineAngle: number = 0;
+  @State activeTuneTab: number = TUNE_TAB_BRIGHTNESS;
   @State showTunePanel: boolean = false;
+  @State comparingOriginal: boolean = false;
   @State activeImgW: number = 1000;
   @State activeImgH: number = 1400;
   @State previewPixelMap: image.PixelMap | null = null;
@@ -113,6 +131,30 @@ export struct CropEnhancePage {
     }
   }
 
+  private buildActiveTune(): ImageTuneParams {
+    return {
+      brightness: this.activeBrightness,
+      contrast: this.activeContrast,
+      warmth: this.activeWarmth,
+      saturation: this.activeSaturation,
+      sharpness: this.activeSharpness,
+      fineAngle: this.activeFineAngle
+    };
+  }
+
+  private applyTuneToState(tune: ImageTuneParams): void {
+    this.activeBrightness = tune.brightness;
+    this.activeContrast = tune.contrast;
+    this.activeWarmth = tune.warmth;
+    this.activeSaturation = tune.saturation;
+    this.activeSharpness = tune.sharpness;
+    this.activeFineAngle = tune.fineAngle;
+  }
+
+  private hasActiveTune(): boolean {
+    return !isDefaultTune(this.buildActiveTune());
+  }
+
   private setupInitialDraftList(): void {
     const repo = DocumentRepository.getInstance();
     const settings = repo.getSettings();
@@ -129,8 +171,7 @@ export struct CropEnhancePage {
               corners: cloneCorners(p.corners),
               rotation: p.rotation,
               filter: p.filter,
-              brightness: 0,
-              contrast: 0,
+              tune: cloneTune(p.tune),
               naturalWidth: p.width > 0 ? p.width : 1000,
               naturalHeight: p.height > 0 ? p.height : 1400
             });
@@ -145,8 +186,7 @@ export struct CropEnhancePage {
           corners: createDefaultCorners(),
           rotation: 0,
           filter: settings.defaultFilter,
-          brightness: 0,
-          contrast: 0,
+          tune: createDefaultTune(),
           naturalWidth: 1000,
           naturalHeight: 1400
         });
@@ -172,14 +212,14 @@ export struct CropEnhancePage {
     const autoCrop: boolean = DocumentRepository.getInstance().getSettings().autoCrop &&
       this.routeParam.editingPageId.length === 0;
     this.isBusy = true;
-    this.busyMessage = autoCrop ? '正在智能检测文档边缘...' : '正在读取图片尺寸...';
+    this.busyMessage = autoCrop ? '正在离线 AI 检测文档边缘...' : '正在读取图片尺寸...';
     for (let i = 0; i < this.drafts.length; i++) {
       if (this.disposed) {
         return;
       }
       try {
         if (autoCrop) {
-          // 仅解码一次缩略 RGBA，同时拿到尺寸并执行边缘检测，耗时减半
+          // 仅解码一次缩略 RGBA，同时拿到尺寸并执行三阶段离线边缘检测，耗时减半
           const rgba: RgbaImage = await ImageIOService.decodeToRgba(this.drafts[i].originalPath, 420);
           this.drafts[i].naturalWidth = rgba.width;
           this.drafts[i].naturalHeight = rgba.height;
@@ -204,8 +244,7 @@ export struct CropEnhancePage {
     this.activeCorners = cloneCorners(item.corners);
     this.activeFilter = item.filter;
     this.activeRotation = item.rotation;
-    this.activeBrightness = item.brightness;
-    this.activeContrast = item.contrast;
+    this.applyTuneToState(item.tune);
     this.activeImgW = item.naturalWidth;
     this.activeImgH = item.naturalHeight;
   }
@@ -215,11 +254,16 @@ export struct CropEnhancePage {
       return;
     }
     const item = this.drafts[this.currentIndex];
+    const nextTune: ImageTuneParams = this.buildActiveTune();
     if (
       item.rotation !== this.activeRotation ||
       item.filter !== this.activeFilter ||
-      item.brightness !== this.activeBrightness ||
-      item.contrast !== this.activeContrast ||
+      item.tune.brightness !== nextTune.brightness ||
+      item.tune.contrast !== nextTune.contrast ||
+      item.tune.warmth !== nextTune.warmth ||
+      item.tune.saturation !== nextTune.saturation ||
+      item.tune.sharpness !== nextTune.sharpness ||
+      item.tune.fineAngle !== nextTune.fineAngle ||
       JSON.stringify(item.corners) !== JSON.stringify(this.activeCorners)
     ) {
       this.dirty = true;
@@ -227,8 +271,7 @@ export struct CropEnhancePage {
     item.corners = cloneCorners(this.activeCorners);
     item.filter = this.activeFilter;
     item.rotation = this.activeRotation;
-    item.brightness = this.activeBrightness;
-    item.contrast = this.activeContrast;
+    item.tune = nextTune;
   }
 
   private scheduleTunePreview(): void {
@@ -238,7 +281,7 @@ export struct CropEnhancePage {
     this.tuneTimer = setTimeout(() => {
       this.tuneTimer = -1;
       this.refreshFilterPreview();
-    }, 120);
+    }, 90);
   }
 
   private async switchPage(nextIdx: number): Promise<void> {
@@ -258,7 +301,7 @@ export struct CropEnhancePage {
       return;
     }
     this.isBusy = true;
-    this.busyMessage = '重新检测边界...';
+    this.busyMessage = '离线 AI 重新识别边界...';
     try {
       const detected = await ImageIOService.detectDocumentCorners(this.drafts[this.currentIndex].originalPath);
       this.activeCorners = cloneCorners(detected);
@@ -269,6 +312,66 @@ export struct CropEnhancePage {
       UiFeedback.showToast(this.getUIContext(), '未能识别边缘，请手动拖拽四角');
     } finally {
       this.isBusy = false;
+    }
+  }
+
+  private async ensureCachedPreviewSrc(originalPath: string): Promise<RgbaImage> {
+    if (this.cachedPreviewSrc !== null && this.cachedPreviewPath === originalPath) {
+      return this.cachedPreviewSrc;
+    }
+    const decoded: RgbaImage = await ImageIOService.decodeToRgba(originalPath, 760);
+    if (!this.disposed) {
+      this.cachedPreviewSrc = decoded;
+      this.cachedPreviewPath = originalPath;
+    }
+    return decoded;
+  }
+
+  /**
+   * 离线一键 AI 优化：在 TaskPool 中综合分析直方图、色偏与文字行倾角，
+   * 自动完成调亮、去黄白平衡、对比度、饱和度、锐化与文字拉直，并同步回滑块供微调。
+   */
+  private async runAiAutoEnhance(): Promise<void> {
+    if (this.drafts.length === 0 || this.isBusy || this.disposed) {
+      return;
+    }
+    this.commitActiveToDraft();
+    const item = this.drafts[this.currentIndex];
+    this.isBusy = true;
+    this.busyMessage = '离线 AI 正在分析光影、色温与倾角...';
+    try {
+      const src: RgbaImage = await this.ensureCachedPreviewSrc(item.originalPath);
+      if (this.disposed) {
+        return;
+      }
+      const aiTune: ImageTuneParams = await ImageIOService.analyzeAutoEnhanceFromRgba(
+        src,
+        item.corners,
+        item.rotation,
+        item.filter
+      );
+      if (this.disposed) {
+        return;
+      }
+      this.applyTuneToState(aiTune);
+      this.commitActiveToDraft();
+      this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
+        this.showTunePanel = true;
+      });
+      this.isBusy = false;
+      await this.refreshFilterPreview();
+      if (!this.disposed) {
+        const angleHint: string = Math.abs(aiTune.fineAngle) >= 0.5
+          ? `，拉直 ${aiTune.fineAngle > 0 ? '+' : ''}${aiTune.fineAngle}°`
+          : '';
+        UiFeedback.showToast(this.getUIContext(), `离线 AI 已优化光影与色彩${angleHint}`);
+      }
+    } catch (err) {
+      Logger.warn('CropEnhancePage', `runAiAutoEnhance failed: ${JSON.stringify(err)}`);
+      if (!this.disposed) {
+        this.isBusy = false;
+        UiFeedback.showToast(this.getUIContext(), '离线 AI 分析失败，请尝试手动微调');
+      }
     }
   }
 
@@ -283,25 +386,19 @@ export struct CropEnhancePage {
     // 命中内存源图缓存时不闪黑遮罩，滤镜与滑块切换如丝般跟手
     if (!hasCache) {
       this.isBusy = true;
-      this.busyMessage = '正在渲染滤镜效果...';
+      this.busyMessage = '正在渲染滤镜与调色...';
     }
     try {
-      let src: RgbaImage | null = this.cachedPreviewSrc;
-      if (src === null || this.cachedPreviewPath !== item.originalPath) {
-        src = await ImageIOService.decodeToRgba(item.originalPath, 760);
-        if (this.disposed || mySeq !== this.previewSeq) {
-          return;
-        }
-        this.cachedPreviewSrc = src;
-        this.cachedPreviewPath = item.originalPath;
+      const src: RgbaImage = await this.ensureCachedPreviewSrc(item.originalPath);
+      if (this.disposed || mySeq !== this.previewSeq) {
+        return;
       }
       const nextPm: image.PixelMap = await ImageIOService.renderFilterPreviewFromRgba(
         src,
         item.corners,
         item.rotation,
         item.filter,
-        item.brightness,
-        item.contrast
+        item.tune
       );
       if (this.disposed || mySeq !== this.previewSeq) {
         nextPm.release().catch((e: Error) => {
@@ -341,12 +438,17 @@ export struct CropEnhancePage {
 
   private applyFilterToAll(): void {
     this.commitActiveToDraft();
+    const curTune: ImageTuneParams = this.buildActiveTune();
     for (let i = 0; i < this.drafts.length; i++) {
       this.drafts[i].filter = this.activeFilter;
-      this.drafts[i].brightness = this.activeBrightness;
-      this.drafts[i].contrast = this.activeContrast;
+      // 批量应用滤镜与调色参数，每页保留各自的微倾角（或统一拷贝）
+      const cloned: ImageTuneParams = cloneTune(curTune);
+      if (i !== this.currentIndex) {
+        cloned.fineAngle = this.drafts[i].tune.fineAngle;
+      }
+      this.drafts[i].tune = cloned;
     }
-    UiFeedback.showToast(this.getUIContext(), `已将滤镜与微调应用至全部 ${this.drafts.length} 页`);
+    UiFeedback.showToast(this.getUIContext(), `已将滤镜与调色应用至全部 ${this.drafts.length} 页`);
   }
 
   private async saveAndFinish(): Promise<void> {
@@ -362,7 +464,7 @@ export struct CropEnhancePage {
     try {
       const processedPages: ScanPage[] = [];
       for (let i = 0; i < this.drafts.length; i++) {
-        this.busyMessage = `正在处理第 ${i + 1} / ${this.drafts.length} 页...`;
+        this.busyMessage = `正在高清处理第 ${i + 1} / ${this.drafts.length} 页...`;
         const d = this.drafts[i];
         const out = await ImageIOService.processAndSaveScan(
           d.originalPath,
@@ -370,8 +472,7 @@ export struct CropEnhancePage {
           d.rotation,
           d.filter,
           quality,
-          d.brightness,
-          d.contrast
+          d.tune
         );
         processedPages.push({
           id: this.routeParam.editingPageId.length > 0 && i === 0
@@ -385,7 +486,8 @@ export struct CropEnhancePage {
           filter: d.filter,
           corners: cloneCorners(d.corners),
           ocrText: '',
-          createdAt: Date.now()
+          createdAt: Date.now(),
+          tune: cloneTune(d.tune)
         });
       }
 
@@ -438,7 +540,7 @@ export struct CropEnhancePage {
     UiFeedback.showConfirmDialog(
       this.getUIContext(),
       '放弃编辑？',
-      '当前裁剪与滤镜调整尚未保存，返回后将丢失。',
+      '当前裁剪、调色与拉直调整尚未保存，返回后将丢失。',
       '继续编辑',
       '放弃',
       true,
@@ -455,6 +557,55 @@ export struct CropEnhancePage {
       return '';
     }
     return UiFeedback.toSafeFileUri(this.drafts[this.currentIndex].originalPath);
+  }
+
+  private formatSigned(v: number, unit: string = ''): string {
+    if (v === 0) {
+      return `0${unit}`;
+    }
+    return `${v > 0 ? '+' : ''}${v}${unit}`;
+  }
+
+  private getActiveTabLabel(): string {
+    if (this.activeTuneTab === TUNE_TAB_CONTRAST) {
+      return `对比 ${this.formatSigned(this.activeContrast)}`;
+    }
+    if (this.activeTuneTab === TUNE_TAB_WARMTH) {
+      const hint: string = this.activeWarmth < 0 ? '冷白' : (this.activeWarmth > 0 ? '暖色' : '色温');
+      return `${hint} ${this.formatSigned(this.activeWarmth)}`;
+    }
+    if (this.activeTuneTab === TUNE_TAB_SATURATION) {
+      return `饱和 ${this.formatSigned(this.activeSaturation)}`;
+    }
+    if (this.activeTuneTab === TUNE_TAB_SHARPNESS) {
+      return `锐度 ${this.activeSharpness}`;
+    }
+    if (this.activeTuneTab === TUNE_TAB_ANGLE) {
+      return `拉直 ${this.formatSigned(this.activeFineAngle, '°')}`;
+    }
+    return `亮度 ${this.formatSigned(this.activeBrightness)}`;
+  }
+
+  @Builder
+  private tuneTabChip(tab: number, label: string, valText: string, modified: boolean) {
+    Text(modified ? `${label} ${valText}` : label)
+      .fontSize(12)
+      .fontWeight(this.activeTuneTab === tab ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(
+        this.activeTuneTab === tab
+          ? $r('app.color.editor_bg')
+          : (modified ? $r('app.color.editor_accent') : $r('app.color.on_dark_secondary'))
+      )
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .constraintSize({ minHeight: 40 })
+      .textAlign(TextAlign.Center)
+      .borderRadius(20)
+      .backgroundColor(this.activeTuneTab === tab ? $r('app.color.editor_accent') : $r('app.color.editor_busy_bg'))
+      .animation({ duration: 150, curve: Curve.EaseOut })
+      .clickEffect(AppMotion.CLICK_CHIP)
+      .onClick(() => {
+        this.activeTuneTab = tab;
+      })
   }
 
   build() {
@@ -475,7 +626,7 @@ export struct CropEnhancePage {
           Blank()
 
           Column({ space: 2 }) {
-            Text(this.stepMode === 0 ? '透视裁剪矫正' : '图像滤镜增强')
+            Text(this.stepMode === 0 ? 'AI 透视裁剪矫正' : 'AI 调色与增强')
               .fontSize(16)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.on_dark_primary'))
@@ -535,6 +686,15 @@ export struct CropEnhancePage {
             })
               .width('100%')
               .height('100%')
+          } else if (this.comparingOriginal && this.draftCount > 0) {
+            Image(this.getCurrentOriginalUri())
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Contain)
+              .sourceSize({ width: 1280, height: 1600 })
+              .interpolation(ImageInterpolation.Medium)
+              .rotate({ angle: this.activeRotation })
+              .draggable(false)
           } else if (this.previewPixelMap !== null) {
             Image(this.previewPixelMap)
               .width('100%')
@@ -542,6 +702,39 @@ export struct CropEnhancePage {
               .objectFit(ImageFit.Contain)
               .interpolation(ImageInterpolation.Medium)
               .draggable(false)
+          }
+
+          // 按住对比原图（Step 1 右上角浮标，零内存开销即时切换，自适应折叠屏与大字体）
+          if (this.stepMode === 1 && this.previewPixelMap !== null) {
+            Row() {
+              Blank()
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.eye'))
+                  .fontSize(14)
+                  .fontColor([$r('app.color.on_dark_primary')])
+                Text(this.comparingOriginal ? '正在查看原图' : '按住对比原图')
+                  .fontSize(12)
+                  .fontColor($r('app.color.on_dark_primary'))
+              }
+              .constraintSize({ minHeight: 40 })
+              .padding({ left: 12, right: 12 })
+              .borderRadius(20)
+              .backgroundColor(
+                this.comparingOriginal ? $r('app.color.brand_primary') : $r('app.color.editor_busy_bg')
+              )
+              .accessibilityText('按住对比原图')
+              .onTouch((event: TouchEvent) => {
+                if (event.type === TouchType.Down) {
+                  this.comparingOriginal = true;
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.comparingOriginal = false;
+                }
+              })
+            }
+            .width('100%')
+            .padding({ top: 12, right: 14, left: 14 })
+            .position({ x: 0, y: 0 })
+            .hitTestBehavior(HitTestMode.None)
           }
 
           if (this.isBusy) {
@@ -596,7 +789,7 @@ export struct CropEnhancePage {
 
           if (this.stepMode === 0) {
             Row() {
-              this.toolIconAction($r('sys.symbol.ai_edit'), '自动边缘', false, () => {
+              this.toolIconAction($r('sys.symbol.ai_edit'), 'AI 边缘', false, () => {
                 this.autoDetectCurrent();
               })
               this.toolIconAction($r('sys.symbol.square_fill_grid_2x2'), '全图框选', false, () => {
@@ -611,34 +804,87 @@ export struct CropEnhancePage {
             .padding({ top: 6, bottom: 8 })
           } else {
             if (this.showTunePanel) {
-              Column({ space: 6 }) {
-                Row({ space: 10 }) {
-                  Text(`亮度 ${this.activeBrightness > 0 ? '+' : ''}${this.activeBrightness}`)
-                    .fontSize(12)
-                    .fontColor($r('app.color.on_dark_secondary'))
-                    .width(64)
-                  Slider({ value: this.activeBrightness, min: -50, max: 50, step: 5 })
-                    .layoutWeight(1)
-                    .selectedColor($r('app.color.editor_accent'))
-                    .onChange((val: number) => {
-                      this.activeBrightness = Math.round(val);
-                      this.scheduleTunePreview();
-                    })
+              Column({ space: 8 }) {
+                // 6 维精简参数切换栏：亮度 / 对比 / 色温(去黄) / 饱和 / 锐度 / 倾角拉直
+                Scroll() {
+                  Row({ space: 8 }) {
+                    this.tuneTabChip(TUNE_TAB_BRIGHTNESS, '亮度', this.formatSigned(this.activeBrightness),
+                      this.activeBrightness !== 0)
+                    this.tuneTabChip(TUNE_TAB_CONTRAST, '对比', this.formatSigned(this.activeContrast),
+                      this.activeContrast !== 0)
+                    this.tuneTabChip(TUNE_TAB_WARMTH, '色温', this.formatSigned(this.activeWarmth),
+                      this.activeWarmth !== 0)
+                    this.tuneTabChip(TUNE_TAB_SATURATION, '饱和', this.formatSigned(this.activeSaturation),
+                      this.activeSaturation !== 0)
+                    this.tuneTabChip(TUNE_TAB_SHARPNESS, '锐度', `${this.activeSharpness}`,
+                      this.activeSharpness !== 0)
+                    this.tuneTabChip(TUNE_TAB_ANGLE, '拉直', this.formatSigned(this.activeFineAngle, '°'),
+                      Math.abs(this.activeFineAngle) >= 0.1)
+                  }
+                  .padding({ left: 16, right: 16 })
                 }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
                 .width('100%')
 
-                Row({ space: 10 }) {
-                  Text(`对比 ${this.activeContrast > 0 ? '+' : ''}${this.activeContrast}`)
+                // 当前选中维度的单行滑动条 + 一键归零
+                Row({ space: 8 }) {
+                  Text(this.getActiveTabLabel())
                     .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
                     .fontColor($r('app.color.on_dark_secondary'))
-                    .width(64)
-                  Slider({ value: this.activeContrast, min: -50, max: 50, step: 5 })
-                    .layoutWeight(1)
-                    .selectedColor($r('app.color.editor_accent'))
-                    .onChange((val: number) => {
-                      this.activeContrast = Math.round(val);
-                      this.scheduleTunePreview();
-                    })
+                    .width(72)
+
+                  if (this.activeTuneTab === TUNE_TAB_SHARPNESS) {
+                    Slider({ value: this.activeSharpness, min: 0, max: 100, step: 2 })
+                      .layoutWeight(1)
+                      .selectedColor($r('app.color.editor_accent'))
+                      .onChange((val: number) => {
+                        this.activeSharpness = Math.round(val);
+                        this.scheduleTunePreview();
+                      })
+                  } else if (this.activeTuneTab === TUNE_TAB_ANGLE) {
+                    Slider({ value: this.activeFineAngle, min: -15, max: 15, step: 0.5 })
+                      .layoutWeight(1)
+                      .selectedColor($r('app.color.editor_accent'))
+                      .onChange((val: number) => {
+                        this.activeFineAngle = Math.round(val * 2) / 2;
+                        this.scheduleTunePreview();
+                      })
+                  } else if (this.activeTuneTab === TUNE_TAB_CONTRAST) {
+                    Slider({ value: this.activeContrast, min: -50, max: 50, step: 2 })
+                      .layoutWeight(1)
+                      .selectedColor($r('app.color.editor_accent'))
+                      .onChange((val: number) => {
+                        this.activeContrast = Math.round(val);
+                        this.scheduleTunePreview();
+                      })
+                  } else if (this.activeTuneTab === TUNE_TAB_WARMTH) {
+                    Slider({ value: this.activeWarmth, min: -50, max: 50, step: 2 })
+                      .layoutWeight(1)
+                      .selectedColor($r('app.color.editor_accent'))
+                      .onChange((val: number) => {
+                        this.activeWarmth = Math.round(val);
+                        this.scheduleTunePreview();
+                      })
+                  } else if (this.activeTuneTab === TUNE_TAB_SATURATION) {
+                    Slider({ value: this.activeSaturation, min: -50, max: 50, step: 2 })
+                      .layoutWeight(1)
+                      .selectedColor($r('app.color.editor_accent'))
+                      .onChange((val: number) => {
+                        this.activeSaturation = Math.round(val);
+                        this.scheduleTunePreview();
+                      })
+                  } else {
+                    Slider({ value: this.activeBrightness, min: -50, max: 50, step: 2 })
+                      .layoutWeight(1)
+                      .selectedColor($r('app.color.editor_accent'))
+                      .onChange((val: number) => {
+                        this.activeBrightness = Math.round(val);
+                        this.scheduleTunePreview();
+                      })
+                  }
+
                   Text('归零')
                     .fontSize(12)
                     .fontColor($r('app.color.editor_accent'))
@@ -647,15 +893,15 @@ export struct CropEnhancePage {
                     .textAlign(TextAlign.Center)
                     .clickEffect(AppMotion.CLICK_BTN)
                     .onClick(() => {
-                      this.activeBrightness = 0;
-                      this.activeContrast = 0;
+                      this.applyTuneToState(createDefaultTune());
                       this.refreshFilterPreview();
                     })
                 }
                 .width('100%')
+                .padding({ left: 16, right: 12 })
               }
               .width('100%')
-              .padding({ left: 16, right: 16, top: 4 })
+              .padding({ top: 6 })
               .transition(AppMotion.panelTransition())
             }
 
@@ -668,15 +914,18 @@ export struct CropEnhancePage {
             })
 
             Row() {
-              this.toolIconAction($r('sys.symbol.ai_edit'), '返回裁剪', false, () => {
+              this.toolIconAction($r('sys.symbol.square_fill_grid_2x2'), '返回裁剪', false, () => {
                 this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
                   this.stepMode = 0;
                 });
               })
+              this.toolIconAction($r('sys.symbol.ai_edit'), 'AI 优化', false, () => {
+                this.runAiAutoEnhance();
+              })
               this.toolIconAction(
                 $r('sys.symbol.exposure'),
-                '微调',
-                this.showTunePanel || this.activeBrightness !== 0 || this.activeContrast !== 0,
+                '调色',
+                this.showTunePanel || this.hasActiveTune(),
                 () => {
                   this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
                     this.showTunePanel = !this.showTunePanel;

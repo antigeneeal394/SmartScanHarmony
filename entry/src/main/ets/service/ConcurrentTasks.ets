@@ -1,4 +1,4 @@
-import { QuadCorners, ScanFilterType } from '../model/ScanModels';
+import { ImageTuneParams, QuadCorners, ScanFilterType } from '../model/ScanModels';
 import { EdgeDetector } from '../core/EdgeDetector';
 import { ImageProcessor, RgbaImage } from '../core/ImageProcessor';
 import { IdCardComposer } from '../core/IdCardComposer';
@@ -15,12 +15,12 @@ import { StorageService } from './StorageService';
  * 1. @Concurrent 函数必须是文件顶层的普通函数，只能访问入参、局部变量与 import 进来的模块，
  *    因此同文件内的函数之间互不调用（否则会被视为闭包）。
  * 2. 入参/返回值需可序列化：这里只传 RgbaImage(interface + Uint8ClampedArray)、QuadCorners、
- *    enum(number) 与字符串路径，不传 PixelMap / Context / class 实例。
+ *    ImageTuneParams、enum(number) 与字符串路径，不传 PixelMap / Context / class 实例。
  * 3. 子线程中不访问 AppStorage、UI、单例状态；文件路径由主线程预先计算后传入。
  * 4. 单次任务执行时间建议 < 3 分钟（TaskPool 限制），图片已在主线程下采样到 MAX_PROCESSING_SIDE。
  */
 
-/** 透视矫正 -> 旋转 -> 滤镜 -> 亮度/对比度微调 全流程（CPU 密集逐像素运算）。 */
+/** 透视矫正 -> 90°旋转 -> 水平倾角拉直 -> 滤镜（含白平衡去阴影）-> 5 维调色与锐化 全流程。 */
 @Concurrent
 export function processScanPipelineTask(
   src: RgbaImage,
@@ -28,16 +28,31 @@ export function processScanPipelineTask(
   rotation: number,
   filter: ScanFilterType,
   maxSide: number,
-  brightness: number,
-  contrast: number
+  tune: ImageTuneParams
 ): RgbaImage {
   const warped: RgbaImage = ImageProcessor.warpPerspective(src, corners, maxSide);
   const rotated: RgbaImage = ImageProcessor.rotateRgba(warped, rotation);
-  const filtered: RgbaImage = ImageProcessor.applyFilter(rotated, filter);
-  return ImageProcessor.adjustBrightnessContrast(filtered, brightness, contrast);
+  const straightened: RgbaImage = ImageProcessor.rotateFineAngle(rotated, tune.fineAngle);
+  const filtered: RgbaImage = ImageProcessor.applyFilter(straightened, filter);
+  return ImageProcessor.applyColorTune(filtered, tune);
 }
 
-/** 文档四角边缘检测。 */
+/** 离线一键 AI 分析：推算当前页最佳亮度、对比度、去黄色温、饱和度、锐度与文字拉直角度。 */
+@Concurrent
+export function analyzeAutoEnhanceTask(
+  src: RgbaImage,
+  corners: QuadCorners,
+  rotation: number,
+  filter: ScanFilterType,
+  maxSide: number
+): ImageTuneParams {
+  const warped: RgbaImage = ImageProcessor.warpPerspective(src, corners, maxSide);
+  const rotated: RgbaImage = ImageProcessor.rotateRgba(warped, rotation);
+  const filtered: RgbaImage = ImageProcessor.applyFilter(rotated, filter);
+  return ImageProcessor.analyzeAutoEnhance(filtered);
+}
+
+/** 文档四角边缘检测（三阶段色差 Otsu + 最大连通域 + 凸包四边形拟合）。 */
 @Concurrent
 export function detectCornersTask(data: Uint8ClampedArray, width: number, height: number): QuadCorners {
   return EdgeDetector.detectCorners(data, width, height);

@@ -350,7 +350,7 @@ export struct ToolboxPage {
                 $r('sys.symbol.picture'),
                 $r('app.color.brand_accent'),
                 '图片转扫描件',
-                '相册批量导入、四点透视矫正与亮度对比度微调',
+                '相册批量导入，离线 AI 矫正、自动拉直与去黄调色',
                 $r('app.color.tint_blue'),
                 '离线',
                 () => {

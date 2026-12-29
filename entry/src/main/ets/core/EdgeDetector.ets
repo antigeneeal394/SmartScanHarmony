@@ -1,13 +1,20 @@
 import { Point2D, QuadCorners, createDefaultCorners } from '../model/ScanModels';
 
 /**
- * Pure-ArkTS document quadrilateral detector and corner geometry helper.
- * Works directly on RGBA byte buffers without external native dependencies.
+ * Pure-ArkTS offline AI document quadrilateral detector and corner geometry helper.
+ *
+ * 3-stage offline computer vision pipeline (no network or native dependency):
+ * 1. Robust border RGB background modeling + color-distance Otsu segmentation
+ *    (handles white paper on light wood/beige desks as well as dark backgrounds);
+ * 2. Largest center-weighted connected component extraction via BFS
+ *    (rejects corner distractors such as lamps, pens, fingers, or desk glare);
+ * 3. Exact 2D Convex Hull (Monotone Chain) + maximum-area 4-vertex quadrilateral fitting
+ *    (accurately locks onto tilted/perspective trapezoids), with Sobel gradient fallback.
  */
 export class EdgeDetector {
   /**
    * Detects the most likely document boundary quadrilateral from an RGBA image buffer.
-   * Falls back cleanly to a slight inset rectangle when contrast is low.
+   * Falls back cleanly to Sobel gradient hull or a slight inset rectangle when edges are invisible.
    */
   public static detectCorners(
     rgba: Uint8ClampedArray,
@@ -18,12 +25,16 @@ export class EdgeDetector {
       return createDefaultCorners();
     }
 
-    // Downsample to a working size <= 160px on the longest edge for fast detection.
+    // Downsample to a working grid <= 160px on longest side for fast (<12ms) offline detection.
     const maxDim: number = Math.max(width, height);
     const scale: number = maxDim > 160 ? 160 / maxDim : 1.0;
     const sw: number = Math.max(16, Math.round(width * scale));
     const sh: number = Math.max(16, Math.round(height * scale));
-    const gray: Float32Array = new Float32Array(sw * sh);
+    const total: number = sw * sh;
+    const rBuf: Float32Array = new Float32Array(total);
+    const gBuf: Float32Array = new Float32Array(total);
+    const bBuf: Float32Array = new Float32Array(total);
+    const gray: Float32Array = new Float32Array(total);
 
     for (let y = 0; y < sh; y++) {
       const sy: number = Math.min(height - 1, Math.floor((y * height) / sh));
@@ -33,48 +44,18 @@ export class EdgeDetector {
         const r: number = rgba[idx];
         const g: number = rgba[idx + 1];
         const b: number = rgba[idx + 2];
-        gray[y * sw + x] = 0.299 * r + 0.587 * g + 0.114 * b;
+        const o: number = y * sw + x;
+        rBuf[o] = r;
+        gBuf[o] = g;
+        bBuf[o] = b;
+        gray[o] = 0.299 * r + 0.587 * g + 0.114 * b;
       }
     }
 
-    // Estimate border luminance median-like mean to distinguish light paper from background.
-    let borderSum: number = 0;
-    let borderCount: number = 0;
-    const marginX: number = Math.max(1, Math.floor(sw * 0.04));
-    const marginY: number = Math.max(1, Math.floor(sh * 0.04));
-    for (let x = 0; x < sw; x++) {
-      borderSum += gray[marginY * sw + x];
-      borderSum += gray[(sh - 1 - marginY) * sw + x];
-      borderCount += 2;
-    }
-    for (let y = 0; y < sh; y++) {
-      borderSum += gray[y * sw + marginX];
-      borderSum += gray[y * sw + (sw - 1 - marginX)];
-      borderCount += 2;
-    }
-    const borderMean: number = borderCount > 0 ? borderSum / borderCount : 0;
-
-    // Sample center luminance to see if foreground document is brighter than background.
-    let centerSum: number = 0;
-    let centerCount: number = 0;
-    const cx0: number = Math.floor(sw * 0.28);
-    const cx1: number = Math.floor(sw * 0.72);
-    const cy0: number = Math.floor(sh * 0.28);
-    const cy1: number = Math.floor(sh * 0.72);
-    for (let y = cy0; y <= cy1; y++) {
-      for (let x = cx0; x <= cx1; x++) {
-        centerSum += gray[y * sw + x];
-        centerCount++;
-      }
-    }
-    const centerMean: number = centerCount > 0 ? centerSum / centerCount : 255;
-    const contrastDiff: number = centerMean - borderMean;
-
-    if (contrastDiff > 22) {
-      const lumQuad: QuadCorners | null = EdgeDetector.detectBrightPaperQuad(gray, sw, sh, borderMean + contrastDiff * 0.42);
-      if (lumQuad !== null && EdgeDetector.isReasonableQuad(lumQuad)) {
-        return EdgeDetector.sortAndClampCorners(lumQuad);
-      }
+    // Stage 1-3: Color-aware background separation + connected component + convex-hull quad.
+    const colorQuad: QuadCorners | null = EdgeDetector.detectColorComponentQuad(rBuf, gBuf, bBuf, gray, sw, sh);
+    if (colorQuad !== null && EdgeDetector.isReasonableQuad(colorQuad)) {
+      return EdgeDetector.sortAndClampCorners(colorQuad);
     }
 
     // Fallback: Sobel gradient edge hull
@@ -91,82 +72,364 @@ export class EdgeDetector {
     };
   }
 
-  private static detectBrightPaperQuad(
+  private static detectColorComponentQuad(
+    rBuf: Float32Array,
+    gBuf: Float32Array,
+    bBuf: Float32Array,
     gray: Float32Array,
     sw: number,
-    sh: number,
-    threshold: number
+    sh: number
   ): QuadCorners | null {
-    // Score each foreground pixel by distance toward the 4 image corners.
-    let tlBest: number = Number.POSITIVE_INFINITY;
-    let trBest: number = Number.POSITIVE_INFINITY;
-    let brBest: number = Number.POSITIVE_INFINITY;
-    let blBest: number = Number.POSITIVE_INFINITY;
+    const borderR: number[] = [];
+    const borderG: number[] = [];
+    const borderB: number[] = [];
+    const marginX: number = Math.max(1, Math.floor(sw * 0.03));
+    const marginY: number = Math.max(1, Math.floor(sh * 0.03));
 
-    let tlX: number = 0;
-    let tlY: number = 0;
-    let trX: number = sw - 1;
-    let trY: number = 0;
-    let brX: number = sw - 1;
-    let brY: number = sh - 1;
-    let blX: number = 0;
-    let blY: number = sh - 1;
-    let hits: number = 0;
+    for (let x = 0; x < sw; x += 2) {
+      const topIdx: number = marginY * sw + x;
+      const botIdx: number = (sh - 1 - marginY) * sw + x;
+      borderR.push(rBuf[topIdx], rBuf[botIdx]);
+      borderG.push(gBuf[topIdx], gBuf[botIdx]);
+      borderB.push(bBuf[topIdx], bBuf[botIdx]);
+    }
+    for (let y = 0; y < sh; y += 2) {
+      const lIdx: number = y * sw + marginX;
+      const rIdx: number = y * sw + (sw - 1 - marginX);
+      borderR.push(rBuf[lIdx], rBuf[rIdx]);
+      borderG.push(gBuf[lIdx], gBuf[rIdx]);
+      borderB.push(bBuf[lIdx], bBuf[rIdx]);
+    }
 
-    for (let y = 1; y < sh - 1; y++) {
-      for (let x = 1; x < sw - 1; x++) {
-        // Require a tiny 3x3 bright core to reject single specular pixels.
-        const val: number = gray[y * sw + x];
-        if (val < threshold) {
-          continue;
-        }
-        const n1: number = gray[(y - 1) * sw + x];
-        const n2: number = gray[(y + 1) * sw + x];
-        const n3: number = gray[y * sw + (x - 1)];
-        const n4: number = gray[y * sw + (x + 1)];
-        if (n1 < threshold || n2 < threshold || n3 < threshold || n4 < threshold) {
-          continue;
-        }
-        hits++;
-        const nx: number = x / (sw - 1);
-        const ny: number = y / (sh - 1);
-        const dTL: number = nx + ny;
-        const dTR: number = (1 - nx) + ny;
-        const dBR: number = (1 - nx) + (1 - ny);
-        const dBL: number = nx + (1 - ny);
-        if (dTL < tlBest) {
-          tlBest = dTL;
-          tlX = x;
-          tlY = y;
-        }
-        if (dTR < trBest) {
-          trBest = dTR;
-          trX = x;
-          trY = y;
-        }
-        if (dBR < brBest) {
-          brBest = dBR;
-          brX = x;
-          brY = y;
-        }
-        if (dBL < blBest) {
-          blBest = dBL;
-          blX = x;
-          blY = y;
+    const bgR: number = EdgeDetector.medianValue(borderR);
+    const bgG: number = EdgeDetector.medianValue(borderG);
+    const bgB: number = EdgeDetector.medianValue(borderB);
+    const bgLum: number = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+
+    const total: number = sw * sh;
+    const distMap: Float32Array = new Float32Array(total);
+    const hist: Int32Array = new Int32Array(256);
+
+    let centerDistSum: number = 0;
+    let centerCount: number = 0;
+    const cx0: number = Math.floor(sw * 0.28);
+    const cx1: number = Math.floor(sw * 0.72);
+    const cy0: number = Math.floor(sh * 0.28);
+    const cy1: number = Math.floor(sh * 0.72);
+
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        const i: number = y * sw + x;
+        const dr: number = rBuf[i] - bgR;
+        const dg: number = gBuf[i] - bgG;
+        const db: number = bBuf[i] - bgB;
+        const colorDist: number = Math.sqrt(dr * dr + dg * dg + db * db) * 0.58;
+        const lumDist: number = Math.abs(gray[i] - bgLum);
+        const score: number = Math.min(255, Math.max(colorDist, lumDist));
+        distMap[i] = score;
+        hist[Math.min(255, Math.floor(score))]++;
+        if (x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1) {
+          centerDistSum += score;
+          centerCount++;
         }
       }
     }
 
-    if (hits < sw * sh * 0.08) {
+    const centerMeanDist: number = centerCount > 0 ? centerDistSum / centerCount : 0;
+    if (centerMeanDist < 18) {
       return null;
     }
 
-    return {
-      topLeft: { x: tlX / (sw - 1), y: tlY / (sh - 1) },
-      topRight: { x: trX / (sw - 1), y: trY / (sh - 1) },
-      bottomRight: { x: brX / (sw - 1), y: brY / (sh - 1) },
-      bottomLeft: { x: blX / (sw - 1), y: blY / (sh - 1) }
-    };
+    const otsuThr: number = EdgeDetector.computeOtsuThreshold(hist, total);
+    const threshold: number = Math.max(20, Math.min(centerMeanDist * 0.78, Math.max(otsuThr, centerMeanDist * 0.42)));
+
+    // Build binary foreground mask + 3x3 majority smoothing to remove isolated glare & thin text holes.
+    const rawMask: Uint8Array = new Uint8Array(total);
+    for (let i = 0; i < total; i++) {
+      rawMask[i] = distMap[i] >= threshold ? 1 : 0;
+    }
+    const mask: Uint8Array = new Uint8Array(total);
+    for (let y = 1; y < sh - 1; y++) {
+      for (let x = 1; x < sw - 1; x++) {
+        const i: number = y * sw + x;
+        const sum: number =
+          rawMask[i - sw - 1] + rawMask[i - sw] + rawMask[i - sw + 1] +
+          rawMask[i - 1] + rawMask[i] + rawMask[i + 1] +
+          rawMask[i + sw - 1] + rawMask[i + sw] + rawMask[i + sw + 1];
+        mask[i] = sum >= 5 ? 1 : 0;
+      }
+    }
+
+    // Isolate the dominant center-overlapping connected component (ignores corner distractors).
+    const labels: Int32Array = new Int32Array(total);
+    const queue: Int32Array = new Int32Array(total);
+    let bestLabel: number = 0;
+    let bestScore: number = 0;
+    let curLabel: number = 0;
+    const minArea: number = Math.floor(total * 0.10);
+
+    for (let y = 1; y < sh - 1; y++) {
+      for (let x = 1; x < sw - 1; x++) {
+        const start: number = y * sw + x;
+        if (mask[start] === 0 || labels[start] !== 0) {
+          continue;
+        }
+        curLabel++;
+        let head: number = 0;
+        let tail: number = 0;
+        queue[tail++] = start;
+        labels[start] = curLabel;
+        let area: number = 0;
+        let centerHits: number = 0;
+        let borderHits: number = 0;
+
+        while (head < tail) {
+          const cur: number = queue[head++];
+          area++;
+          const cy: number = Math.floor(cur / sw);
+          const cx: number = cur - cy * sw;
+          if (cx >= cx0 && cx <= cx1 && cy >= cy0 && cy <= cy1) {
+            centerHits++;
+          }
+          if (cx <= 1 || cx >= sw - 2 || cy <= 1 || cy >= sh - 2) {
+            borderHits++;
+          }
+          const n0: number = cur - 1;
+          const n1: number = cur + 1;
+          const n2: number = cur - sw;
+          const n3: number = cur + sw;
+          if (cx > 0 && mask[n0] === 1 && labels[n0] === 0) {
+            labels[n0] = curLabel;
+            queue[tail++] = n0;
+          }
+          if (cx < sw - 1 && mask[n1] === 1 && labels[n1] === 0) {
+            labels[n1] = curLabel;
+            queue[tail++] = n1;
+          }
+          if (cy > 0 && mask[n2] === 1 && labels[n2] === 0) {
+            labels[n2] = curLabel;
+            queue[tail++] = n2;
+          }
+          if (cy < sh - 1 && mask[n3] === 1 && labels[n3] === 0) {
+            labels[n3] = curLabel;
+            queue[tail++] = n3;
+          }
+        }
+
+        const perimeterRef: number = (sw + sh) * 2;
+        if (area >= minArea && centerHits > 0 && borderHits < perimeterRef * 0.85) {
+          const compScore: number = area + centerHits * 3.0;
+          if (compScore > bestScore) {
+            bestScore = compScore;
+            bestLabel = curLabel;
+          }
+        }
+      }
+    }
+
+    if (bestLabel === 0) {
+      return null;
+    }
+
+    // Collect boundary pixels of the winning document component.
+    const boundary: Point2D[] = [];
+    const invW: number = 1 / Math.max(1, sw - 1);
+    const invH: number = 1 / Math.max(1, sh - 1);
+    for (let y = 1; y < sh - 1; y++) {
+      for (let x = 1; x < sw - 1; x++) {
+        const i: number = y * sw + x;
+        if (labels[i] !== bestLabel) {
+          continue;
+        }
+        if (
+          labels[i - 1] !== bestLabel ||
+          labels[i + 1] !== bestLabel ||
+          labels[i - sw] !== bestLabel ||
+          labels[i + sw] !== bestLabel
+        ) {
+          boundary.push({ x: x * invW, y: y * invH });
+        }
+      }
+    }
+
+    if (boundary.length < 12) {
+      return null;
+    }
+
+    const hull: Point2D[] = EdgeDetector.computeConvexHull(boundary);
+    return EdgeDetector.fitMaxAreaQuadFromHull(hull);
+  }
+
+  private static medianValue(vals: number[]): number {
+    if (vals.length === 0) {
+      return 0;
+    }
+    const sorted: number[] = vals.slice().sort((a: number, b: number): number => a - b);
+    return sorted[Math.floor(sorted.length * 0.5)];
+  }
+
+  private static computeOtsuThreshold(hist: Int32Array, total: number): number {
+    let sumAll: number = 0;
+    for (let i = 0; i < 256; i++) {
+      sumAll += i * hist[i];
+    }
+    let sumB: number = 0;
+    let wB: number = 0;
+    let maxVar: number = -1;
+    let bestT: number = 32;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (wB === 0) {
+        continue;
+      }
+      const wF: number = total - wB;
+      if (wF === 0) {
+        break;
+      }
+      sumB += t * hist[t];
+      const mB: number = sumB / wB;
+      const mF: number = (sumAll - sumB) / wF;
+      const diff: number = mB - mF;
+      const betweenVar: number = wB * wF * diff * diff;
+      if (betweenVar > maxVar) {
+        maxVar = betweenVar;
+        bestT = t;
+      }
+    }
+    return bestT;
+  }
+
+  /** Andrew's Monotone Chain 2D Convex Hull in O(N log N). */
+  private static computeConvexHull(points: Point2D[]): Point2D[] {
+    if (points.length <= 3) {
+      return points.slice();
+    }
+    const pts: Point2D[] = points.slice().sort((a: Point2D, b: Point2D): number => {
+      if (a.x !== b.x) {
+        return a.x - b.x;
+      }
+      return a.y - b.y;
+    });
+
+    const lower: Point2D[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p: Point2D = pts[i];
+      while (lower.length >= 2 && EdgeDetector.cross2D(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+        lower.pop();
+      }
+      lower.push(p);
+    }
+
+    const upper: Point2D[] = [];
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p: Point2D = pts[i];
+      while (upper.length >= 2 && EdgeDetector.cross2D(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+        upper.pop();
+      }
+      upper.push(p);
+    }
+
+    lower.pop();
+    upper.pop();
+    for (let i = 0; i < upper.length; i++) {
+      lower.push(upper[i]);
+    }
+    return lower;
+  }
+
+  private static cross2D(o: Point2D, a: Point2D, b: Point2D): number {
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  }
+
+  /**
+   * Finds the maximum-area inscribed 4-vertex quadrilateral on a convex hull.
+   * Reduces dense hulls evenly to <= 28 vertices first so exact search runs in <0.5ms.
+   */
+  private static fitMaxAreaQuadFromHull(hull: Point2D[]): QuadCorners | null {
+    if (hull.length < 4) {
+      return null;
+    }
+    let work: Point2D[] = hull;
+    if (hull.length > 28) {
+      work = EdgeDetector.simplifyClosedPolygon(hull, 28);
+    }
+    const m: number = work.length;
+    if (m < 4) {
+      return null;
+    }
+
+    let bestArea: number = -1;
+    let bestI: number = 0;
+    let bestJ: number = 1;
+    let bestK: number = 2;
+    let bestL: number = 3;
+
+    // For each diagonal (i, k), find the farthest vertex j on one side and l on the other (O(M^3)).
+    for (let i = 0; i < m - 2; i++) {
+      const pi: Point2D = work[i];
+      for (let k = i + 2; k < m; k++) {
+        if (i === 0 && k === m - 1) {
+          continue;
+        }
+        const pk: Point2D = work[k];
+        let maxA1: number = -1;
+        let argJ: number = i + 1;
+        for (let j = i + 1; j < k; j++) {
+          const a1: number = Math.abs(EdgeDetector.cross2D(pi, work[j], pk));
+          if (a1 > maxA1) {
+            maxA1 = a1;
+            argJ = j;
+          }
+        }
+        let maxA2: number = -1;
+        let argL: number = (k + 1) % m;
+        for (let step = 1; step < m - (k - i); step++) {
+          const l: number = (k + step) % m;
+          const a2: number = Math.abs(EdgeDetector.cross2D(pk, work[l], pi));
+          if (a2 > maxA2) {
+            maxA2 = a2;
+            argL = l;
+          }
+        }
+        const quadArea2: number = maxA1 + maxA2;
+        if (quadArea2 > bestArea) {
+          bestArea = quadArea2;
+          bestI = i;
+          bestJ = argJ;
+          bestK = k;
+          bestL = argL;
+        }
+      }
+    }
+
+    return EdgeDetector.sortAndClampCorners({
+      topLeft: work[bestI],
+      topRight: work[bestJ],
+      bottomRight: work[bestK],
+      bottomLeft: work[bestL]
+    });
+  }
+
+  /** Iteratively removes the vertex contributing the smallest triangle area until <= maxVertices remain. */
+  private static simplifyClosedPolygon(poly: Point2D[], maxVertices: number): Point2D[] {
+    const pts: Point2D[] = poly.slice();
+    while (pts.length > maxVertices) {
+      let minIdx: number = 0;
+      let minArea: number = Number.POSITIVE_INFINITY;
+      const n: number = pts.length;
+      for (let i = 0; i < n; i++) {
+        const prev: Point2D = pts[(i - 1 + n) % n];
+        const curr: Point2D = pts[i];
+        const next: Point2D = pts[(i + 1) % n];
+        const area: number = Math.abs(EdgeDetector.cross2D(prev, curr, next));
+        if (area < minArea) {
+          minArea = area;
+          minIdx = i;
+        }
+      }
+      pts.splice(minIdx, 1);
+    }
+    return pts;
   }
 
   private static detectGradientQuad(
@@ -199,50 +462,24 @@ export class EdgeDetector {
     }
 
     const edgeThr: number = maxMag * 0.35;
-    let minSum: number = Number.POSITIVE_INFINITY;
-    let maxSum: number = Number.NEGATIVE_INFINITY;
-    let minDiff: number = Number.POSITIVE_INFINITY;
-    let maxDiff: number = Number.NEGATIVE_INFINITY;
-    let tl: Point2D = { x: 0.05, y: 0.05 };
-    let tr: Point2D = { x: 0.95, y: 0.05 };
-    let br: Point2D = { x: 0.95, y: 0.95 };
-    let bl: Point2D = { x: 0.05, y: 0.95 };
-    let edgeCount: number = 0;
+    const edgePts: Point2D[] = [];
+    const invW: number = 1 / Math.max(1, sw - 1);
+    const invH: number = 1 / Math.max(1, sh - 1);
 
     for (let y = 2; y < sh - 2; y++) {
       for (let x = 2; x < sw - 2; x++) {
-        if (mag[y * sw + x] < edgeThr) {
-          continue;
-        }
-        edgeCount++;
-        const nx: number = x / (sw - 1);
-        const ny: number = y / (sh - 1);
-        const sum: number = nx + ny;
-        const diff: number = nx - ny;
-        if (sum < minSum) {
-          minSum = sum;
-          tl = { x: nx, y: ny };
-        }
-        if (sum > maxSum) {
-          maxSum = sum;
-          br = { x: nx, y: ny };
-        }
-        if (diff > maxDiff) {
-          maxDiff = diff;
-          tr = { x: nx, y: ny };
-        }
-        if (diff < minDiff) {
-          minDiff = diff;
-          bl = { x: nx, y: ny };
+        if (mag[y * sw + x] >= edgeThr) {
+          edgePts.push({ x: x * invW, y: y * invH });
         }
       }
     }
 
-    if (edgeCount < 40) {
+    if (edgePts.length < 40) {
       return null;
     }
 
-    return { topLeft: tl, topRight: tr, bottomRight: br, bottomLeft: bl };
+    const hull: Point2D[] = EdgeDetector.computeConvexHull(edgePts);
+    return EdgeDetector.fitMaxAreaQuadFromHull(hull);
   }
 
   public static sortAndClampCorners(corners: QuadCorners): QuadCorners {

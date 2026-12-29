@@ -64,6 +64,22 @@ export interface SavedSignature {
   createdAt: number;
 }
 
+/** 离线图像微调与 AI 矫正参数（亮度/对比度/色温/饱和度/锐度/倾角拉直）。 */
+export interface ImageTuneParams {
+  /** 亮度微调：-50 ~ +50 */
+  brightness: number;
+  /** 对比度微调：-50 ~ +50 */
+  contrast: number;
+  /** 色温微调：-50（冷白去黄） ~ +50（暖调护眼） */
+  warmth: number;
+  /** 饱和度微调：-50 ~ +50（增强红章/彩图或淡化彩噪） */
+  saturation: number;
+  /** 细节锐化：0 ~ 100 */
+  sharpness: number;
+  /** 水平倾角拉直：-15 ~ +15 度 */
+  fineAngle: number;
+}
+
 export interface ScanPage {
   id: string;
   originalPath: string;
@@ -75,6 +91,8 @@ export interface ScanPage {
   corners: QuadCorners;
   ocrText: string;
   createdAt: number;
+  /** 可选：兼容旧数据库记录，缺失时按全零默认参数处理。 */
+  tune?: ImageTuneParams;
 }
 
 export interface ScanDocument {
@@ -174,6 +192,40 @@ export function createDefaultCorners(): QuadCorners {
   };
 }
 
+export function createDefaultTune(): ImageTuneParams {
+  return {
+    brightness: 0,
+    contrast: 0,
+    warmth: 0,
+    saturation: 0,
+    sharpness: 0,
+    fineAngle: 0
+  };
+}
+
+export function cloneTune(src?: ImageTuneParams): ImageTuneParams {
+  if (src === undefined) {
+    return createDefaultTune();
+  }
+  return {
+    brightness: src.brightness,
+    contrast: src.contrast,
+    warmth: src.warmth,
+    saturation: src.saturation,
+    sharpness: src.sharpness,
+    fineAngle: src.fineAngle
+  };
+}
+
+export function isDefaultTune(t: ImageTuneParams): boolean {
+  return t.brightness === 0 &&
+    t.contrast === 0 &&
+    t.warmth === 0 &&
+    t.saturation === 0 &&
+    t.sharpness === 0 &&
+    Math.abs(t.fineAngle) < 0.1;
+}
+
 export function cloneCorners(src: QuadCorners): QuadCorners {
   return {
     topLeft: { x: src.topLeft.x, y: src.topLeft.y },
@@ -194,7 +246,8 @@ export function clonePage(src: ScanPage): ScanPage {
     filter: src.filter,
     corners: cloneCorners(src.corners),
     ocrText: src.ocrText,
-    createdAt: src.createdAt
+    createdAt: src.createdAt,
+    tune: cloneTune(src.tune)
   };
 }
 

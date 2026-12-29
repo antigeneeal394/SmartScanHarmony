@@ -3,11 +3,12 @@ import { fileIo } from '@kit.CoreFileKit';
 import { taskpool } from '@kit.ArkTS';
 import { AppConstants } from '../common/Constants';
 import { Logger } from '../common/Logger';
-import { QuadCorners, ScanFilterType, generateId } from '../model/ScanModels';
+import { ImageTuneParams, QuadCorners, ScanFilterType, createDefaultTune, generateId } from '../model/ScanModels';
 import { RgbaImage } from '../core/ImageProcessor';
 import { BrushStrokeOp, SignaturePlacement } from '../core/PageAnnotator';
 import { StorageService } from './StorageService';
 import {
+  analyzeAutoEnhanceTask,
   applyAnnotationsTask,
   composeIdCardTask,
   detectBookGutterTask,
@@ -265,7 +266,8 @@ export class ImageIOService {
   }
 
   /**
-   * Full processing pipeline: decode -> perspective warp -> rotate -> scan filter -> brightness/contrast -> save JPEG.
+   * Full offline processing pipeline:
+   * decode -> perspective warp -> 90° rotate -> fine-angle deskew -> scan filter -> 5-axis color tune -> save JPEG.
    */
   public static async processAndSaveScan(
     originalPath: string,
@@ -273,12 +275,11 @@ export class ImageIOService {
     rotation: number,
     filter: ScanFilterType,
     quality: number = AppConstants.DEFAULT_JPEG_QUALITY,
-    brightness: number = 0,
-    contrast: number = 0
+    tune: ImageTuneParams = createDefaultTune()
   ): Promise<ProcessedScanOutput> {
     const src: RgbaImage = await ImageIOService.decodeToRgba(originalPath, AppConstants.MAX_PROCESSING_SIDE);
     const filtered: RgbaImage = await ImageIOService.runPipeline(src, corners, rotation, filter,
-      AppConstants.MAX_PROCESSING_SIDE, brightness, contrast, taskpool.Priority.HIGH);
+      AppConstants.MAX_PROCESSING_SIDE, tune, taskpool.Priority.HIGH);
     const outPath: string = StorageService.buildScanFilePath(`${generateId('proc')}.jpg`);
     await ImageIOService.saveRgbaAsJpeg(filtered, outPath, quality);
     return {
@@ -289,22 +290,21 @@ export class ImageIOService {
   }
 
   /**
-   * Fast preview PixelMap generation for real-time filter & brightness/contrast switching in CropEnhancePage.
+   * Fast preview PixelMap generation for real-time filter, deskew & color tuning in CropEnhancePage.
    */
   public static async renderFilterPreview(
     originalPath: string,
     corners: QuadCorners,
     rotation: number,
     filter: ScanFilterType,
-    brightness: number = 0,
-    contrast: number = 0
+    tune: ImageTuneParams = createDefaultTune()
   ): Promise<image.PixelMap> {
     const src: RgbaImage = await ImageIOService.decodeToRgba(originalPath, 760);
-    return await ImageIOService.renderFilterPreviewFromRgba(src, corners, rotation, filter, brightness, contrast);
+    return await ImageIOService.renderFilterPreviewFromRgba(src, corners, rotation, filter, tune);
   }
 
   /**
-   * 基于缓存的预览源 RGBA 直接切换滤镜/微调，跳过磁盘 I/O 与 JPEG 解码实现零卡顿切换。
+   * 基于缓存的预览源 RGBA 直接切换滤镜/调色/拉直，跳过磁盘 I/O 与 JPEG 解码实现零卡顿切换。
    * 注意：TaskPool 默认 transfer 转移 ArrayBuffer 会使主线程缓存失活（byteLength 变为 0），
    * 因此此处显式设置 keepSourceBuffer=true（task.setTransferList([])）保留主线程缓存。
    */
@@ -313,12 +313,34 @@ export class ImageIOService {
     corners: QuadCorners,
     rotation: number,
     filter: ScanFilterType,
-    brightness: number = 0,
-    contrast: number = 0
+    tune: ImageTuneParams = createDefaultTune()
   ): Promise<image.PixelMap> {
     const filtered: RgbaImage = await ImageIOService.runPipeline(src, corners, rotation, filter, 760,
-      brightness, contrast, taskpool.Priority.HIGH, true);
+      tune, taskpool.Priority.HIGH, true);
     return await ImageIOService.rgbaToPixelMap(filtered);
+  }
+
+  /**
+   * 离线一键 AI 分析当前页的亮度、对比度、去黄色温、饱和度、锐度与文字倾角拉直参数。
+   * 显式 setTransferList([]) 保护主线程缓存 src.data 不被 TaskPool 转移清空。
+   */
+  public static async analyzeAutoEnhanceFromRgba(
+    src: RgbaImage,
+    corners: QuadCorners,
+    rotation: number,
+    filter: ScanFilterType
+  ): Promise<ImageTuneParams> {
+    const task: taskpool.Task = new taskpool.Task(
+      analyzeAutoEnhanceTask,
+      src,
+      corners,
+      rotation,
+      filter,
+      640
+    );
+    task.setTransferList([]);
+    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+    return result as ImageTuneParams;
   }
 
   /** 将手写签名、涂白擦除、隐私马赛克永久合成至扫描页（TaskPool 子线程执行）。 */
@@ -408,8 +430,7 @@ export class ImageIOService {
     rotation: number,
     filter: ScanFilterType,
     maxSide: number,
-    brightness: number,
-    contrast: number,
+    tune: ImageTuneParams,
     priority: taskpool.Priority,
     keepSourceBuffer: boolean = false
   ): Promise<RgbaImage> {
@@ -420,8 +441,7 @@ export class ImageIOService {
       rotation,
       filter,
       maxSide,
-      brightness,
-      contrast
+      tune
     );
     if (keepSourceBuffer) {
       task.setTransferList([]);

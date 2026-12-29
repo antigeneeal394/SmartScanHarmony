@@ -70,7 +70,7 @@ const { OcrFormatter } = await import(path.join(OUT_DIR, 'dist/core/OcrFormatter
 const { BrushToolType, PageAnnotator } = await import(path.join(OUT_DIR, 'dist/core/PageAnnotator.js'));
 const { BookSplitter } = await import(path.join(OUT_DIR, 'dist/core/BookSplitter.js'));
 const { LongImageStitcher } = await import(path.join(OUT_DIR, 'dist/core/LongImageStitcher.js'));
-const { PdfPageSize, ScanFilterType } = await import(path.join(OUT_DIR, 'dist/model/ScanModels.js'));
+const { PdfPageSize, ScanFilterType, createDefaultTune } = await import(path.join(OUT_DIR, 'dist/model/ScanModels.js'));
 
 let passed = 0;
 function test(name, fn) {
@@ -470,6 +470,245 @@ test('LongImageStitcher stitches multi-aspect pages vertically and enforces OOM 
   const guarded = LongImageStitcher.stitchVertical(many, 1080, 16);
   assert.ok(guarded.height <= 10000, `stitched height ${guarded.height} exceeded OOM guard`);
   assert.ok(guarded.width < 1080, `width should scale down under OOM guard, got ${guarded.width}`);
+});
+
+test('EdgeDetector isolates white paper on warm wood desk while ignoring bright corner lamp distractor', () => {
+  const w = 180;
+  const h = 220;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const inLamp = x >= 2 && x <= 20 && y >= 2 && y <= 20;
+      const inPaper =
+        y >= 36 &&
+        y <= 186 &&
+        x >= 34 + (y - 36) * 0.05 &&
+        x <= 146 - (186 - y) * 0.04;
+      if (inLamp) {
+        data[i] = 252;
+        data[i + 1] = 252;
+        data[i + 2] = 250;
+      } else if (inPaper) {
+        data[i] = 245;
+        data[i + 1] = 244;
+        data[i + 2] = 240;
+      } else {
+        // Warm beige wood desk (bright luminance ~171, distinct hue from white paper)
+        data[i] = 192;
+        data[i + 1] = 168;
+        data[i + 2] = 134;
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const q = EdgeDetector.detectCorners(data, w, h);
+  assert.ok(q.topLeft.x > 0.14 && q.topLeft.x < 0.28, `TL.x=${q.topLeft.x} should ignore corner lamp`);
+  assert.ok(q.topLeft.y > 0.10 && q.topLeft.y < 0.24, `TL.y=${q.topLeft.y} should ignore corner lamp`);
+  assert.ok(q.topRight.x > 0.70 && q.topRight.x < 0.88, `TR.x=${q.topRight.x}`);
+  assert.ok(q.bottomRight.y > 0.78 && q.bottomRight.y < 0.92, `BR.y=${q.bottomRight.y}`);
+  assert.ok(EdgeDetector.isReasonableQuad(q));
+});
+
+test('ImageProcessor offline AI auto-deskew detects +7 deg text-line tilt and straightens with paper fill', () => {
+  const w = 200;
+  const h = 200;
+  const data = new Uint8ClampedArray(w * h * 4);
+  const tan7 = Math.tan((7 * Math.PI) / 180);
+  const lineCenters = [36, 54, 72, 90, 108, 126, 144, 162];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let isInk = false;
+      if (x >= 26 && x <= 174) {
+        for (const yc of lineCenters) {
+          const lineY = yc + (x - 100) * tan7;
+          if (Math.abs(y - lineY) <= 1.8 && ((x >> 2) % 3 !== 0)) {
+            isInk = true;
+            break;
+          }
+        }
+      }
+      if (isInk) {
+        data[i] = 30;
+        data[i + 1] = 30;
+        data[i + 2] = 32;
+      } else {
+        data[i] = 244;
+        data[i + 1] = 240;
+        data[i + 2] = 232;
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const src = { data, width: w, height: h };
+  const angle = ImageProcessor.detectSkewAngle(src);
+  assert.ok(angle <= -5.5 && angle >= -8.5, `expected deskew angle near -7 deg, got ${angle}`);
+
+  const straightened = ImageProcessor.rotateFineAngle(src, angle);
+  assert.equal(straightened.width, w);
+  assert.equal(straightened.height, h);
+  const residual = ImageProcessor.detectSkewAngle(straightened);
+  assert.ok(Math.abs(residual) <= 1.25, `residual skew after straighten should be <=1.25 deg, got ${residual}`);
+  // Corners must be paper-filled, not black (0,0,0)
+  assert.ok(
+    straightened.data[0] > 220 && straightened.data[1] > 215 && straightened.data[2] > 205,
+    `corner should be paper-colored, got rgb(${straightened.data[0]},${straightened.data[1]},${straightened.data[2]})`
+  );
+});
+
+test('ImageProcessor 2-stage paper white-balance de-shadow neutralizes yellow cast and preserves red stamps', () => {
+  const w = 120;
+  const h = 120;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const shade = 0.58 + 0.42 * ((x + y) / (w + h));
+      const inStamp = (x - 90) * (x - 90) + (y - 80) * (y - 80) <= 64;
+      const inInk = x >= 20 && x <= 55 && y >= 48 && y <= 51;
+      if (inStamp) {
+        data[i] = Math.round(205 * shade);
+        data[i + 1] = Math.round(42 * shade);
+        data[i + 2] = Math.round(36 * shade);
+      } else if (inInk) {
+        data[i] = Math.round(38 * shade);
+        data[i + 1] = Math.round(32 * shade);
+        data[i + 2] = Math.round(26 * shade);
+      } else {
+        // Yellowed warm-lamp paper
+        data[i] = Math.round(238 * shade);
+        data[i + 1] = Math.round(204 * shade);
+        data[i + 2] = Math.round(146 * shade);
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const out = ImageProcessor.applyFilter({ data, width: w, height: h }, ScanFilterType.DE_SHADOW);
+  // Shadowed top-left paper lifted and white-balanced
+  const tl = (12 * w + 12) * 4;
+  assert.ok(out.data[tl] > 225 && out.data[tl + 1] > 225 && out.data[tl + 2] > 220,
+    `shadowed paper expected bright neutral white, got rgb(${out.data[tl]},${out.data[tl + 1]},${out.data[tl + 2]})`);
+  assert.ok(Math.abs(out.data[tl] - out.data[tl + 2]) < 18,
+    `paper yellow cast should be neutralized, R-B=${out.data[tl] - out.data[tl + 2]}`);
+  // Bright bottom-right paper also neutral white
+  const br = (108 * w + 108) * 4;
+  assert.ok(Math.abs(out.data[br] - out.data[br + 2]) < 18,
+    `bright paper yellow cast should be neutralized, R-B=${out.data[br] - out.data[br + 2]}`);
+  // Crimson red stamp remains distinctly red
+  const st = (80 * w + 90) * 4;
+  assert.ok(out.data[st] > out.data[st + 1] + 40 && out.data[st] > out.data[st + 2] + 40,
+    `red stamp must stay red, got rgb(${out.data[st]},${out.data[st + 1]},${out.data[st + 2]})`);
+});
+
+test('ImageProcessor 5-axis color grading supports warmth, saturation, sharpness and zero-copy identity', () => {
+  const w = 24;
+  const h = 24;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (x < 12) {
+        data[i] = 190;
+        data[i + 1] = 130;
+        data[i + 2] = 90;
+      } else {
+        data[i] = 220;
+        data[i + 1] = 160;
+        data[i + 2] = 120;
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const src = { data, width: w, height: h };
+  assert.equal(ImageProcessor.applyColorTune(src, createDefaultTune()), src);
+
+  const cool = createDefaultTune();
+  cool.warmth = -30;
+  const coolOut = ImageProcessor.applyColorTune(src, cool);
+  const warm = createDefaultTune();
+  warm.warmth = 30;
+  const warmOut = ImageProcessor.applyColorTune(src, warm);
+  const origDiff = data[0] - data[2]; // 100
+  const coolDiff = coolOut.data[0] - coolOut.data[2];
+  const warmDiff = warmOut.data[0] - warmOut.data[2];
+  assert.ok(coolDiff < origDiff - 20, `cool warmth should lower R-B: ${coolDiff} vs ${origDiff}`);
+  assert.ok(warmDiff > origDiff + 20, `warm warmth should raise R-B: ${warmDiff} vs ${origDiff}`);
+
+  const desat = createDefaultTune();
+  desat.saturation = -50;
+  const desatOut = ImageProcessor.applyColorTune(src, desat);
+  assert.ok(
+    Math.abs(desatOut.data[0] - desatOut.data[1]) <= 1 && Math.abs(desatOut.data[1] - desatOut.data[2]) <= 1,
+    `saturation -50 should yield gray, got rgb(${desatOut.data[0]},${desatOut.data[1]},${desatOut.data[2]})`
+  );
+
+  const vivid = createDefaultTune();
+  vivid.saturation = 40;
+  const vividOut = ImageProcessor.applyColorTune(src, vivid);
+  assert.ok(vividOut.data[0] - vividOut.data[2] > origDiff + 30, 'positive saturation should boost chroma');
+
+  const sharp = createDefaultTune();
+  sharp.sharpness = 70;
+  const sharpOut = ImageProcessor.applyColorTune(src, sharp);
+  const origJump = data[(12 * w + 12) * 4] - data[(12 * w + 11) * 4]; // 30
+  const sharpJump = sharpOut.data[(12 * w + 12) * 4] - sharpOut.data[(12 * w + 11) * 4];
+  assert.ok(sharpJump > origJump + 5, `sharpness should boost edge jump: ${sharpJump} vs ${origJump}`);
+});
+
+test('ImageProcessor offline one-tap AI auto-enhance produces optimal multi-axis tune params', () => {
+  const w = 180;
+  const h = 180;
+  const data = new Uint8ClampedArray(w * h * 4);
+  const tan6 = Math.tan((6 * Math.PI) / 180);
+  const lineCenters = [30, 48, 66, 84, 102, 120, 138, 156];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const inStamp = (x - 144) * (x - 144) + (y - 142) * (y - 142) <= 100;
+      let isInk = false;
+      if (x >= 22 && x <= 156) {
+        for (const yc of lineCenters) {
+          const lineY = yc + (x - 90) * tan6;
+          if (Math.abs(y - lineY) <= 1.8 && ((x >> 2) % 3 !== 0)) {
+            isInk = true;
+            break;
+          }
+        }
+      }
+      if (inStamp) {
+        data[i] = 178;
+        data[i + 1] = 72;
+        data[i + 2] = 66;
+      } else if (isInk) {
+        data[i] = 105;
+        data[i + 1] = 92;
+        data[i + 2] = 74;
+      } else {
+        // Dim, flat, yellowed paper (R-B = 67, lum ~162)
+        data[i] = 185;
+        data[i + 1] = 160;
+        data[i + 2] = 118;
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const src = { data, width: w, height: h };
+  const tune = ImageProcessor.analyzeAutoEnhance(src);
+  assert.ok(tune.brightness > 10, `expected brightness > 10, got ${tune.brightness}`);
+  assert.ok(tune.contrast > 10, `expected contrast > 10, got ${tune.contrast}`);
+  assert.ok(tune.warmth < -10, `expected negative de-yellow warmth < -10, got ${tune.warmth}`);
+  assert.ok(tune.saturation > 0, `expected chroma saturation boost > 0, got ${tune.saturation}`);
+  assert.ok(tune.sharpness > 0, `expected sharpness > 0, got ${tune.sharpness}`);
+  assert.ok(tune.fineAngle <= -4 && tune.fineAngle >= -8, `expected deskew near -6 deg, got ${tune.fineAngle}`);
+
+  // Applying AI tune must make the paper markedly brighter & whiter
+  const straightened = ImageProcessor.rotateFineAngle(src, tune.fineAngle);
+  const enhanced = ImageProcessor.applyColorTune(straightened, tune);
+  const p = (12 * w + 12) * 4;
+  assert.ok(enhanced.data[p] > 215, `expected lifted paper R > 215, got ${enhanced.data[p]}`);
+  assert.ok(Math.abs(enhanced.data[p] - enhanced.data[p + 2]) < 35,
+    `expected reduced yellow cast vs raw 67, got R-B=${enhanced.data[p] - enhanced.data[p + 2]}`);
 });
 
 console.log(`\nALL ${passed} CORE ENGINE TESTS PASSED (strict TypeScript + runtime verified).`);
