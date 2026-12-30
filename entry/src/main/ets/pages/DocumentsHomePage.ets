@@ -146,17 +146,24 @@ export struct DocumentsHomePage {
     );
   }
 
+  private getEffectiveWidthVp(): number {
+    return this.windowWidthVp >= AppConstants.LARGE_BREAKPOINT_VP
+      ? this.windowWidthVp - 84
+      : this.windowWidthVp;
+  }
+
   private getGridColumns(): string {
-    if (this.windowWidthVp >= 1100) {
+    const w: number = this.getEffectiveWidthVp();
+    if (w >= 1000) {
       return '1fr 1fr 1fr 1fr 1fr';
     }
-    if (this.windowWidthVp >= AppConstants.LARGE_BREAKPOINT_VP) {
+    if (w >= 740) {
       return '1fr 1fr 1fr 1fr';
     }
-    if (this.windowWidthVp >= AppConstants.WIDE_BREAKPOINT_VP) {
+    if (w >= AppConstants.WIDE_BREAKPOINT_VP) {
       return '1fr 1fr 1fr';
     }
-    if (this.windowWidthVp < 320) {
+    if (w < 320) {
       return '1fr';
     }
     return '1fr 1fr';
@@ -247,91 +254,95 @@ export struct DocumentsHomePage {
 
   @Builder
   private docMoreSheet() {
-    Column({ space: 10 }) {
-      Text(this.activeDoc !== null ? this.activeDoc.title : '文档操作')
-        .fontSize(16)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.ink_primary'))
-        .width('100%')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .padding({ bottom: 4 })
+    Scroll() {
+      Column({ space: 10 }) {
+        Text(this.activeDoc !== null ? this.activeDoc.title : '文档操作')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink_primary'))
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .padding({ bottom: 4 })
 
-      this.sheetActionRow($r('sys.symbol.square_and_pencil'), '重命名文档', $r('app.color.ink_primary'), () => {
-        this.showMoreSheet = false;
-        if (this.activeDoc !== null) {
-          this.renameInput = this.activeDoc.title;
-          this.suggestedRenameTitle = DocumentRepository.getInstance().getSuggestedTitleForDocument(this.activeDoc.id);
-          this.showRenameSheet = true;
-        }
-      })
-
-      this.sheetActionRow(
-        this.activeDoc !== null && this.activeDoc.isStarred ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
-        this.activeDoc !== null && this.activeDoc.isStarred ? '取消星标收藏' : '设为星标收藏',
-        $r('app.color.ink_primary'),
-        async () => {
+        this.sheetActionRow($r('sys.symbol.square_and_pencil'), '重命名文档', $r('app.color.ink_primary'), () => {
           this.showMoreSheet = false;
           if (this.activeDoc !== null) {
-            await DocumentRepository.getInstance().toggleStar(this.activeDoc.id);
+            this.renameInput = this.activeDoc.title;
+            this.suggestedRenameTitle = DocumentRepository.getInstance().getSuggestedTitleForDocument(this.activeDoc.id);
+            this.showRenameSheet = true;
           }
-        }
-      )
+        })
 
-      Column({ space: 8 }) {
-        Text('移动到文件夹')
-          .fontSize(13)
-          .fontColor($r('app.color.ink_tertiary'))
-          .width('100%')
-        Scroll() {
-          Row({ space: 8 }) {
-            ForEach(this.folders, (f: ScanFolder) => {
-              Text(f.name)
-                .fontSize(13)
-                .fontColor(
-                  this.activeDoc !== null && this.activeDoc.folderId === f.id
-                    ? Color.White
-                    : $r('app.color.ink_primary')
-                )
-                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-                .constraintSize({ minHeight: 40 })
-                .textAlign(TextAlign.Center)
-                .borderRadius(20)
-                .backgroundColor(
-                  this.activeDoc !== null && this.activeDoc.folderId === f.id
-                    ? $r('app.color.brand_primary')
-                    : $r('app.color.surface_input')
-                )
-                .clickEffect(AppMotion.CLICK_CHIP)
-                .onClick(async () => {
-                  this.showMoreSheet = false;
-                  if (this.activeDoc !== null) {
-                    await DocumentRepository.getInstance().moveDocumentToFolder(this.activeDoc.id, f.id);
-                    UiFeedback.showToast(this.getUIContext(), `已移动到「${f.name}」`);
-                  }
-                })
-            }, (f: ScanFolder) => f.id)
+        this.sheetActionRow(
+          this.activeDoc !== null && this.activeDoc.isStarred ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
+          this.activeDoc !== null && this.activeDoc.isStarred ? '取消星标收藏' : '设为星标收藏',
+          $r('app.color.ink_primary'),
+          async () => {
+            this.showMoreSheet = false;
+            if (this.activeDoc !== null) {
+              await DocumentRepository.getInstance().toggleStar(this.activeDoc.id);
+            }
           }
+        )
+
+        Column({ space: 8 }) {
+          Text('移动到文件夹')
+            .fontSize(13)
+            .fontColor($r('app.color.ink_tertiary'))
+            .width('100%')
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.folders, (f: ScanFolder) => {
+                Text(f.name)
+                  .fontSize(13)
+                  .fontColor(
+                    this.activeDoc !== null && this.activeDoc.folderId === f.id
+                      ? Color.White
+                      : $r('app.color.ink_primary')
+                  )
+                  .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                  .constraintSize({ minHeight: 40 })
+                  .textAlign(TextAlign.Center)
+                  .borderRadius(20)
+                  .backgroundColor(
+                    this.activeDoc !== null && this.activeDoc.folderId === f.id
+                      ? $r('app.color.brand_primary')
+                      : $r('app.color.surface_input')
+                  )
+                  .clickEffect(AppMotion.CLICK_CHIP)
+                  .onClick(async () => {
+                    this.showMoreSheet = false;
+                    if (this.activeDoc !== null) {
+                      await DocumentRepository.getInstance().moveDocumentToFolder(this.activeDoc.id, f.id);
+                      UiFeedback.showToast(this.getUIContext(), `已移动到「${f.name}」`);
+                    }
+                  })
+              }, (f: ScanFolder) => f.id)
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
         }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
         .width('100%')
+        .padding(12)
+        .borderRadius(12)
+        .backgroundColor($r('app.color.surface_card'))
+
+        this.sheetActionRow($r('sys.symbol.trash'), '删除文档', $r('app.color.danger'), () => {
+          this.showMoreSheet = false;
+          if (this.activeDoc !== null) {
+            // 破坏性操作需二次确认（HarmonyOS 设计规范：危险操作确认）
+            this.confirmDelete(this.activeDoc);
+          }
+        })
       }
       .width('100%')
-      .padding(12)
-      .borderRadius(12)
-      .backgroundColor($r('app.color.surface_card'))
-
-      this.sheetActionRow($r('sys.symbol.trash'), '删除文档', $r('app.color.danger'), () => {
-        this.showMoreSheet = false;
-        if (this.activeDoc !== null) {
-          // 破坏性操作需二次确认（HarmonyOS 设计规范：危险操作确认）
-          this.confirmDelete(this.activeDoc);
-        }
-      })
+      .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   @Builder
@@ -359,127 +370,139 @@ export struct DocumentsHomePage {
 
   @Builder
   private renameSheet() {
-    Column({ space: 14 }) {
-      Text('重命名文档')
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.ink_primary'))
-        .width('100%')
+    Scroll() {
+      Column({ space: 14 }) {
+        Text('重命名文档')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink_primary'))
+          .width('100%')
 
-      TextInput({ text: this.renameInput, placeholder: '请输入新的文档标题' })
-        .height(46)
-        .borderRadius(12)
-        .backgroundColor($r('app.color.surface_input'))
-        .onChange((val: string) => {
-          this.renameInput = val;
-        })
+        TextInput({ text: this.renameInput, placeholder: '请输入新的文档标题' })
+          .height(46)
+          .borderRadius(12)
+          .backgroundColor($r('app.color.surface_input'))
+          .onChange((val: string) => {
+            this.renameInput = val;
+          })
 
-      if (this.suggestedRenameTitle.length > 0 && this.suggestedRenameTitle !== this.renameInput.trim()) {
-        Row({ space: 8 }) {
-          Text('推荐：')
-            .fontSize(12)
-            .fontColor($r('app.color.ink_tertiary'))
-          Text(this.suggestedRenameTitle)
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.brand_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.suggestedRenameTitle.length > 0 && this.suggestedRenameTitle !== this.renameInput.trim()) {
+          Row({ space: 8 }) {
+            Text('推荐：')
+              .fontSize(12)
+              .fontColor($r('app.color.ink_tertiary'))
+            Text(this.suggestedRenameTitle)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.brand_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 40 })
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(10)
+          .backgroundColor($r('app.color.brand_primary_soft'))
+          .clickEffect(AppMotion.CLICK_CHIP)
+          .onClick(() => {
+            this.renameInput = this.suggestedRenameTitle;
+          })
+        }
+
+        Row({ space: 12 }) {
+          Button('取消')
             .layoutWeight(1)
+            .constraintSize({ minHeight: 44 })
+            .padding({ top: 8, bottom: 8 })
+            .fontColor($r('app.color.ink_primary'))
+            .backgroundColor($r('app.color.surface_card'))
+            .borderRadius(22)
+            .clickEffect(AppMotion.CLICK_BTN)
+            .onClick(() => {
+              this.showRenameSheet = false;
+            })
+
+          Button('保存')
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 44 })
+            .padding({ top: 8, bottom: 8 })
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.brand_primary'))
+            .borderRadius(22)
+            .clickEffect(AppMotion.CLICK_BTN)
+            .onClick(async () => {
+              if (this.activeDoc !== null && this.renameInput.trim().length > 0) {
+                await DocumentRepository.getInstance().renameDocument(this.activeDoc.id, this.renameInput);
+                UiFeedback.showToast(this.getUIContext(), '已更新标题');
+              }
+              this.showRenameSheet = false;
+            })
         }
         .width('100%')
-        .constraintSize({ minHeight: 40 })
-        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-        .borderRadius(10)
-        .backgroundColor($r('app.color.brand_primary_soft'))
-        .clickEffect(AppMotion.CLICK_CHIP)
-        .onClick(() => {
-          this.renameInput = this.suggestedRenameTitle;
-        })
-      }
-
-      Row({ space: 12 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .height(44)
-          .fontColor($r('app.color.ink_primary'))
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius(22)
-          .clickEffect(AppMotion.CLICK_BTN)
-          .onClick(() => {
-            this.showRenameSheet = false;
-          })
-
-        Button('保存')
-          .layoutWeight(1)
-          .height(44)
-          .fontColor(Color.White)
-          .backgroundColor($r('app.color.brand_primary'))
-          .borderRadius(22)
-          .clickEffect(AppMotion.CLICK_BTN)
-          .onClick(async () => {
-            if (this.activeDoc !== null && this.renameInput.trim().length > 0) {
-              await DocumentRepository.getInstance().renameDocument(this.activeDoc.id, this.renameInput);
-              UiFeedback.showToast(this.getUIContext(), '已更新标题');
-            }
-            this.showRenameSheet = false;
-          })
       }
       .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   @Builder
   private newFolderSheet() {
-    Column({ space: 14 }) {
-      Text('新建文件夹')
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.ink_primary'))
-        .width('100%')
-
-      TextInput({ text: this.newFolderInput, placeholder: '例如：报销单、学习资料' })
-        .height(46)
-        .borderRadius(12)
-        .backgroundColor($r('app.color.surface_input'))
-        .onChange((val: string) => {
-          this.newFolderInput = val;
-        })
-
-      Row({ space: 12 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .height(44)
+    Scroll() {
+      Column({ space: 14 }) {
+        Text('新建文件夹')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius(22)
-          .clickEffect(AppMotion.CLICK_BTN)
-          .onClick(() => {
-            this.showNewFolderSheet = false;
+          .width('100%')
+
+        TextInput({ text: this.newFolderInput, placeholder: '例如：报销单、学习资料' })
+          .height(46)
+          .borderRadius(12)
+          .backgroundColor($r('app.color.surface_input'))
+          .onChange((val: string) => {
+            this.newFolderInput = val;
           })
 
-        Button('创建')
-          .layoutWeight(1)
-          .height(44)
-          .fontColor(Color.White)
-          .backgroundColor($r('app.color.brand_primary'))
-          .borderRadius(22)
-          .clickEffect(AppMotion.CLICK_BTN)
-          .onClick(async () => {
-            if (this.newFolderInput.trim().length > 0) {
-              await DocumentRepository.getInstance().addFolder(this.newFolderInput);
-              this.newFolderInput = '';
-              UiFeedback.showToast(this.getUIContext(), '文件夹已创建');
-            }
-            this.showNewFolderSheet = false;
-          })
+        Row({ space: 12 }) {
+          Button('取消')
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 44 })
+            .padding({ top: 8, bottom: 8 })
+            .fontColor($r('app.color.ink_primary'))
+            .backgroundColor($r('app.color.surface_card'))
+            .borderRadius(22)
+            .clickEffect(AppMotion.CLICK_BTN)
+            .onClick(() => {
+              this.showNewFolderSheet = false;
+            })
+
+          Button('创建')
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 44 })
+            .padding({ top: 8, bottom: 8 })
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.brand_primary'))
+            .borderRadius(22)
+            .clickEffect(AppMotion.CLICK_BTN)
+            .onClick(async () => {
+              if (this.newFolderInput.trim().length > 0) {
+                await DocumentRepository.getInstance().addFolder(this.newFolderInput);
+                this.newFolderInput = '';
+                UiFeedback.showToast(this.getUIContext(), '文件夹已创建');
+              }
+              this.showNewFolderSheet = false;
+            })
+        }
+        .width('100%')
       }
       .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   build() {
@@ -698,7 +721,7 @@ export struct DocumentsHomePage {
             }
           }, (item: DocumentCardItem) => `${item.id}_${item.updatedAt}_${item.isStarred}_${item.pageCount}`)
         }
-        .lanes(this.windowWidthVp >= 720 ? 2 : 1, 12)
+        .lanes(this.getEffectiveWidthVp() >= 680 ? 2 : 1, 12)
         .cachedCount(6)
         .layoutWeight(1)
         .width('100%')

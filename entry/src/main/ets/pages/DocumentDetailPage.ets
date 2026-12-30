@@ -570,34 +570,38 @@ export struct DocumentDetailPage {
 
   @Builder
   private addPageSheetBuilder() {
-    Column({ space: 10 }) {
-      Text('添加新页面')
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.ink_primary'))
-        .width('100%')
+    Scroll() {
+      Column({ space: 10 }) {
+        Text('添加新页面')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink_primary'))
+          .width('100%')
 
-      this.addOptionRow($r('sys.symbol.camera'), 'AI 拍照连拍添加', Color.White, $r('app.color.brand_primary'), () => {
-        this.showAddPageSheet = false;
-        if (this.doc !== null) {
-          const param: SmartScanRouteParam = {
-            mode: ScanLaunchMode.DOCUMENT,
-            targetDocId: this.doc.id
-          };
-          this.pageStack.pushPathByName(RouteName.SMART_SCAN, param);
-        }
-      })
+        this.addOptionRow($r('sys.symbol.camera'), 'AI 拍照连拍添加', Color.White, $r('app.color.brand_primary'), () => {
+          this.showAddPageSheet = false;
+          if (this.doc !== null) {
+            const param: SmartScanRouteParam = {
+              mode: ScanLaunchMode.DOCUMENT,
+              targetDocId: this.doc.id
+            };
+            this.pageStack.pushPathByName(RouteName.SMART_SCAN, param);
+          }
+        })
 
-      this.addOptionRow($r('sys.symbol.picture'), '从相册导入并裁剪', $r('app.color.ink_primary'), $r('app.color.surface_card'), () => {
-        this.addFromGallery();
-      })
+        this.addOptionRow($r('sys.symbol.picture'), '从相册导入并裁剪', $r('app.color.ink_primary'), $r('app.color.surface_card'), () => {
+          this.addFromGallery();
+        })
 
-      this.addOptionRow($r('sys.symbol.rectangle_split_2x1'), '书页对开拆分添加', $r('app.color.ink_primary'), $r('app.color.surface_card'), () => {
-        this.addFromBookSplit();
-      })
+        this.addOptionRow($r('sys.symbol.rectangle_split_2x1'), '书页对开拆分添加', $r('app.color.ink_primary'), $r('app.color.surface_card'), () => {
+          this.addFromBookSplit();
+        })
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   @Builder
@@ -612,7 +616,8 @@ export struct DocumentDetailPage {
         .fontColor(fg)
     }
     .width('100%')
-    .height(48)
+    .constraintSize({ minHeight: 48 })
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
     .borderRadius(14)
     .justifyContent(FlexAlign.Center)
     .backgroundColor(bg)
@@ -625,152 +630,163 @@ export struct DocumentDetailPage {
 
   @Builder
   private renameSheetBuilder() {
-    Column({ space: 14 }) {
-      Text('重命名文档')
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.ink_primary'))
-        .width('100%')
+    Scroll() {
+      Column({ space: 14 }) {
+        Text('重命名文档')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink_primary'))
+          .width('100%')
 
-      TextInput({ text: this.renameInput, placeholder: '输入文档标题' })
-        .height(46)
-        .borderRadius(12)
-        .backgroundColor($r('app.color.surface_input'))
-        .onChange((val: string) => {
-          this.renameInput = val;
-        })
+        TextInput({ text: this.renameInput, placeholder: '输入文档标题' })
+          .height(46)
+          .borderRadius(12)
+          .backgroundColor($r('app.color.surface_input'))
+          .onChange((val: string) => {
+            this.renameInput = val;
+          })
 
-      // 智能标题推荐（当文档已有 OCR 识别结果时展示）
-      if (this.suggestedRenameTitle.length > 0 && this.suggestedRenameTitle !== this.renameInput.trim()) {
-        Row({ space: 8 }) {
-          Text('推荐：')
-            .fontSize(12)
-            .fontColor($r('app.color.ink_tertiary'))
-          Text(this.suggestedRenameTitle)
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.brand_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .constraintSize({ minHeight: 40 })
-        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-        .borderRadius(10)
-        .backgroundColor($r('app.color.brand_primary_soft'))
-        .clickEffect(AppMotion.CLICK_CHIP)
-        .onClick(() => {
-          this.renameInput = this.suggestedRenameTitle;
-        })
-      }
-
-      Button('确认保存')
-        .width('100%')
-        .height(44)
-        .fontColor(Color.White)
-        .backgroundColor($r('app.color.brand_primary'))
-        .borderRadius(22)
-        .clickEffect(AppMotion.CLICK_BTN)
-        .onClick(async () => {
-          if (this.doc !== null && this.renameInput.trim().length > 0) {
-            await DocumentRepository.getInstance().renameDocument(this.doc.id, this.renameInput);
+        // 智能标题推荐（当文档已有 OCR 识别结果时展示）
+        if (this.suggestedRenameTitle.length > 0 && this.suggestedRenameTitle !== this.renameInput.trim()) {
+          Row({ space: 8 }) {
+            Text('推荐：')
+              .fontSize(12)
+              .fontColor($r('app.color.ink_tertiary'))
+            Text(this.suggestedRenameTitle)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.brand_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
           }
-          this.showRenameSheet = false;
-        })
+          .width('100%')
+          .constraintSize({ minHeight: 40 })
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(10)
+          .backgroundColor($r('app.color.brand_primary_soft'))
+          .clickEffect(AppMotion.CLICK_CHIP)
+          .onClick(() => {
+            this.renameInput = this.suggestedRenameTitle;
+          })
+        }
+
+        Button('确认保存')
+          .width('100%')
+          .constraintSize({ minHeight: 44 })
+          .padding({ top: 8, bottom: 8 })
+          .fontColor(Color.White)
+          .backgroundColor($r('app.color.brand_primary'))
+          .borderRadius(22)
+          .clickEffect(AppMotion.CLICK_BTN)
+          .onClick(async () => {
+            if (this.doc !== null && this.renameInput.trim().length > 0) {
+              await DocumentRepository.getInstance().renameDocument(this.doc.id, this.renameInput);
+            }
+            this.showRenameSheet = false;
+          })
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   @Builder
   private shareSheetBuilder() {
-    Column({ space: 12 }) {
-      Row() {
-        Text($r('app.string.share_sheet_title'))
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.ink_primary'))
-        Blank()
-        if (this.exportPreparing) {
-          Text(this.shareFormat === SHARE_FMT_LONG ? $r('app.string.share_preparing_long') : $r('app.string.knock_status_preparing'))
-            .fontSize(12)
-            .fontColor($r('app.color.warning'))
-        } else if (this.activeExportSizeBytes > 0) {
-          Text(formatFileSize(this.activeExportSizeBytes))
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.brand_primary'))
-        }
-      }
-      .width('100%')
-
-      // 导出格式：PDF / 当前页 / 多页拼长图（≥2 页时出现，单页无冗余项）
-      Row({ space: 8 }) {
-        this.formatChip($r('app.string.share_format_pdf'), SHARE_FMT_PDF)
-        this.formatChip($r('app.string.share_format_image'), SHARE_FMT_IMAGE)
-        if (this.doc !== null && this.doc.pages.length >= 2) {
-          this.formatChip($r('app.string.share_format_long_image'), SHARE_FMT_LONG)
-        }
-      }
-      .width('100%')
-
-      // PDF 体积压缩 3 档选择（高清 / 标准 / 小体积）
-      if (this.shareFormat === SHARE_FMT_PDF) {
-        Row({ space: 8 }) {
-          Text($r('app.string.share_compress_label'))
-            .fontSize(12)
-            .fontColor($r('app.color.ink_tertiary'))
-            .maxLines(1)
-            .flexShrink(0)
-          this.compressChip($r('app.string.share_compress_high'), PdfCompressionLevel.HIGH)
-          this.compressChip($r('app.string.share_compress_standard'), PdfCompressionLevel.STANDARD)
-          this.compressChip($r('app.string.share_compress_compact'), PdfCompressionLevel.COMPACT)
+    Scroll() {
+      Column({ space: 12 }) {
+        Row() {
+          Text($r('app.string.share_sheet_title'))
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink_primary'))
+          Blank()
+          if (this.exportPreparing) {
+            Text(this.shareFormat === SHARE_FMT_LONG ? $r('app.string.share_preparing_long') : $r('app.string.knock_status_preparing'))
+              .fontSize(12)
+              .fontColor($r('app.color.warning'))
+          } else if (this.activeExportSizeBytes > 0) {
+            Text(formatFileSize(this.activeExportSizeBytes))
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.brand_primary'))
+          }
         }
         .width('100%')
-        .transition(AppMotion.panelTransition())
-      }
 
-      KnockShareCard({
-        supported: this.knockSupported,
-        preparing: this.exportPreparing,
-        active: this.showShareSheet && this.pageVisible
-      })
+        // 导出格式：PDF / 当前页 / 多页拼长图（≥2 页时出现，单页无冗余项）
+        Row({ space: 8 }) {
+          this.formatChip($r('app.string.share_format_pdf'), SHARE_FMT_PDF)
+          this.formatChip($r('app.string.share_format_image'), SHARE_FMT_IMAGE)
+          if (this.doc !== null && this.doc.pages.length >= 2) {
+            this.formatChip($r('app.string.share_format_long_image'), SHARE_FMT_LONG)
+          }
+        }
+        .width('100%')
 
-      Row({ space: 12 }) {
-        Button($r('app.string.save_to_files'))
-          .layoutWeight(1)
-          .height(48)
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink_primary'))
-          .backgroundColor($r('app.color.surface_card'))
-          .border({ width: 0.8, color: $r('app.color.border_subtle') })
-          .borderRadius(24)
-          .enabled(!this.exportPreparing)
-          .clickEffect(AppMotion.CLICK_BTN)
-          .onClick(() => {
-            this.saveToFiles();
-          })
+        // PDF 体积压缩 3 档选择（高清 / 标准 / 小体积）
+        if (this.shareFormat === SHARE_FMT_PDF) {
+          Row({ space: 8 }) {
+            Text($r('app.string.share_compress_label'))
+              .fontSize(12)
+              .fontColor($r('app.color.ink_tertiary'))
+              .maxLines(1)
+              .flexShrink(0)
+            this.compressChip($r('app.string.share_compress_high'), PdfCompressionLevel.HIGH)
+            this.compressChip($r('app.string.share_compress_standard'), PdfCompressionLevel.STANDARD)
+            this.compressChip($r('app.string.share_compress_compact'), PdfCompressionLevel.COMPACT)
+          }
+          .width('100%')
+          .transition(AppMotion.panelTransition())
+        }
 
-        Button($r('app.string.share_to_apps'))
-          .layoutWeight(1)
-          .height(48)
-          .fontSize(15)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
-          .backgroundColor($r('app.color.brand_primary'))
-          .borderRadius(24)
-          .enabled(!this.exportPreparing)
-          .clickEffect(AppMotion.CLICK_BTN)
-          .onClick(() => {
-            this.shareToApps();
-          })
+        KnockShareCard({
+          supported: this.knockSupported,
+          preparing: this.exportPreparing,
+          active: this.showShareSheet && this.pageVisible
+        })
+
+        Row({ space: 12 }) {
+          Button($r('app.string.save_to_files'))
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 48 })
+            .padding({ top: 8, bottom: 8 })
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink_primary'))
+            .backgroundColor($r('app.color.surface_card'))
+            .border({ width: 0.8, color: $r('app.color.border_subtle') })
+            .borderRadius(24)
+            .enabled(!this.exportPreparing)
+            .clickEffect(AppMotion.CLICK_BTN)
+            .onClick(() => {
+              this.saveToFiles();
+            })
+
+          Button($r('app.string.share_to_apps'))
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 48 })
+            .padding({ top: 8, bottom: 8 })
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.brand_primary'))
+            .borderRadius(24)
+            .enabled(!this.exportPreparing)
+            .clickEffect(AppMotion.CLICK_BTN)
+            .onClick(() => {
+              this.shareToApps();
+            })
+        }
+        .width('100%')
       }
       .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   @Builder

@@ -7,6 +7,7 @@ import {
   ScanFilterType,
   ScanPage,
   createDefaultCorners,
+  createDefaultTune,
   defaultScanTitle,
   generateId
 } from '../model/ScanModels';
@@ -33,15 +34,20 @@ export struct IdCardScanPage {
   @State addWatermarkLines: boolean = true;
   @State isGenerating: boolean = false;
   private isPicking: boolean = false;
+  private disposed: boolean = false;
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+  }
 
   private async pickSide(isFront: boolean): Promise<void> {
-    if (this.isPicking) {
+    if (this.isPicking || this.disposed) {
       return;
     }
     this.isPicking = true;
     try {
       const paths: string[] = await ExportShareService.pickImagesFromGallery(1);
-      if (paths.length === 0) {
+      if (this.disposed || paths.length === 0) {
         return;
       }
       if (isFront) {
@@ -51,7 +57,9 @@ export struct IdCardScanPage {
       }
     } catch (err) {
       Logger.warn('IdCardScanPage', `operation cancelled/failed: ${JSON.stringify(err)}`);
-      UiFeedback.showToast(this.getUIContext(), '未选择图片');
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), '未选择图片');
+      }
     } finally {
       this.isPicking = false;
     }
@@ -66,7 +74,7 @@ export struct IdCardScanPage {
       UiFeedback.showToast(this.getUIContext(), '请至少导入证件正面或反面照片');
       return;
     }
-    if (this.isGenerating) {
+    if (this.isGenerating || this.disposed) {
       return;
     }
     this.isGenerating = true;
@@ -77,6 +85,9 @@ export struct IdCardScanPage {
         this.addWatermarkLines,
         this.selectedFilter
       );
+      if (this.disposed) {
+        return;
+      }
       const page: ScanPage = {
         id: generateId('pg'),
         originalPath: out.processedPath,
@@ -87,19 +98,24 @@ export struct IdCardScanPage {
         filter: this.selectedFilter,
         corners: createDefaultCorners(),
         ocrText: '',
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        tune: createDefaultTune()
       };
       const created = await DocumentRepository.getInstance().createDocument(
         defaultScanTitle('证件复印件'),
         [page],
         FolderId.ID_CARDS
       );
-      UiFeedback.showToast(this.getUIContext(), 'A4 证件复印件已生成');
-      const param: DocumentDetailRouteParam = { docId: created.id };
-      this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), 'A4 证件复印件已生成');
+        const param: DocumentDetailRouteParam = { docId: created.id };
+        this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+      }
     } catch (err) {
       Logger.error('IdCardScanPage', `composeAndSave failed: ${JSON.stringify(err)}`);
-      UiFeedback.showToast(this.getUIContext(), '合成失败，请重试');
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), '合成失败，请重试');
+      }
     } finally {
       this.isGenerating = false;
     }

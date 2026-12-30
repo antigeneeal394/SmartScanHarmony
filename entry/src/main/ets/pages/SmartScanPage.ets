@@ -39,7 +39,13 @@ export struct SmartScanPage {
   @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
   @Prop routeParam: SmartScanRouteParam = { mode: ScanLaunchMode.DOCUMENT, targetDocId: '' };
   @State scannerSupported: boolean = false;
+  @State isSaving: boolean = false;
+  private disposed: boolean = false;
   private docScanConfig: DocumentScannerConfig | null = null;
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+  }
 
   aboutToAppear(): void {
     try {
@@ -77,6 +83,9 @@ export struct SmartScanPage {
 
   private async handleScanResult(code: number, saveType: SaveOption, uris: string[]): Promise<void> {
     Logger.info('SmartScanPage', `onResult code=${code}, saveType=${saveType}, uris=${uris.length}`);
+    if (this.disposed || this.isSaving) {
+      return;
+    }
     if (code !== 200 || uris.length === 0) {
       this.pageStack.pop();
       return;
@@ -95,6 +104,7 @@ export struct SmartScanPage {
     }
 
     // Copy Vision Kit JPEG results into app sandbox and save to DocumentRepository
+    this.isSaving = true;
     try {
       const repo: DocumentRepository = DocumentRepository.getInstance();
       const pages: ScanPage[] = [];
@@ -115,20 +125,31 @@ export struct SmartScanPage {
           tune: createDefaultTune()
         });
       }
+      if (this.disposed) {
+        return;
+      }
 
       if (this.routeParam.targetDocId.length > 0) {
         await repo.appendPagesToDocument(this.routeParam.targetDocId, pages);
-        UiFeedback.showToast(this.getUIContext(), `已添加 ${pages.length} 页到当前文档`);
-        this.pageStack.pop();
+        if (!this.disposed) {
+          UiFeedback.showToast(this.getUIContext(), `已添加 ${pages.length} 页到当前文档`);
+          this.pageStack.pop();
+        }
       } else {
         const created = await repo.createDocument(defaultScanTitle('AI扫描'), pages, FolderId.DEFAULT);
-        const param: DocumentDetailRouteParam = { docId: created.id };
-        this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+        if (!this.disposed) {
+          const param: DocumentDetailRouteParam = { docId: created.id };
+          this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+        }
       }
     } catch (err) {
       Logger.error('SmartScanPage', `save scan result failed: ${JSON.stringify(err)}`);
-      UiFeedback.showToast(this.getUIContext(), '保存扫描结果失败，请重试');
-      this.pageStack.pop();
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), '保存扫描结果失败，请重试');
+        this.pageStack.pop();
+      }
+    } finally {
+      this.isSaving = false;
     }
   }
 
@@ -164,13 +185,13 @@ export struct SmartScanPage {
             .lineHeight(20)
             .padding({ left: 24, right: 24 })
           Button('返回')
-            .height(44)
+            .constraintSize({ minHeight: 44 })
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(22)
-            .padding({ left: 32, right: 32 })
+            .padding({ left: 32, right: 32, top: 8, bottom: 8 })
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.pageStack.pop();
@@ -189,5 +210,6 @@ export struct SmartScanPage {
       }
     }
     .hideTitleBar(true)
+    .onBackPressed(() => this.isSaving)
   }
 }

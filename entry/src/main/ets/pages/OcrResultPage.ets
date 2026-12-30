@@ -445,41 +445,43 @@ export struct OcrResultPage {
           Row({ space: 8 }) {
             Button('复制全文')
               .layoutWeight(14)
-              .height(44)
+              .constraintSize({ minHeight: 44 })
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor(Color.White)
               .backgroundColor($r('app.color.brand_primary'))
               .borderRadius(22)
-              .padding({ left: 8, right: 8 })
+              .padding({ left: 8, right: 8, top: 8, bottom: 8 })
               .clickEffect(AppMotion.CLICK_BTN)
               .onClick(() => {
                 this.copyText(this.recognizedText, '已复制全部文字');
               })
 
-            Button('保存')
-              .layoutWeight(9)
-              .height(44)
-              .fontSize(13)
-              .fontColor($r('app.color.ink_primary'))
-              .backgroundColor($r('app.color.surface_card'))
-              .borderRadius(22)
-              .padding({ left: 8, right: 8 })
-              .border({ width: 0.6, color: $r('app.color.border_subtle') })
-              .accessibilityText('保存文本到文档')
-              .clickEffect(AppMotion.CLICK_BTN)
-              .onClick(() => {
-                this.saveToDoc();
-              })
+            if (this.routeParam.docId.length > 0 && this.routeParam.pageId.length > 0) {
+              Button('保存')
+                .layoutWeight(9)
+                .constraintSize({ minHeight: 44 })
+                .fontSize(13)
+                .fontColor($r('app.color.ink_primary'))
+                .backgroundColor($r('app.color.surface_card'))
+                .borderRadius(22)
+                .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+                .border({ width: 0.6, color: $r('app.color.border_subtle') })
+                .accessibilityText('保存文本到文档')
+                .clickEffect(AppMotion.CLICK_BTN)
+                .onClick(() => {
+                  this.saveToDoc();
+                })
+            }
 
             Button('TXT')
               .layoutWeight(8)
-              .height(44)
+              .constraintSize({ minHeight: 44 })
               .fontSize(13)
               .fontColor($r('app.color.ink_primary'))
               .backgroundColor($r('app.color.surface_card'))
               .borderRadius(22)
-              .padding({ left: 6, right: 6 })
+              .padding({ left: 6, right: 6, top: 8, bottom: 8 })
               .border({ width: 0.6, color: $r('app.color.border_subtle') })
               .accessibilityText('导出TXT文件')
               .clickEffect(AppMotion.CLICK_BTN)
@@ -489,12 +491,12 @@ export struct OcrResultPage {
 
             Button('分享')
               .layoutWeight(9)
-              .height(44)
+              .constraintSize({ minHeight: 44 })
               .fontSize(13)
               .fontColor($r('app.color.brand_accent'))
               .backgroundColor($r('app.color.brand_accent_soft'))
               .borderRadius(22)
-              .padding({ left: 8, right: 8 })
+              .padding({ left: 8, right: 8, top: 8, bottom: 8 })
               .clickEffect(AppMotion.CLICK_BTN)
               .onClick(() => {
                 this.shareText();

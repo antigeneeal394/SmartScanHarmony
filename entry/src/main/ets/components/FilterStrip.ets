@@ -32,6 +32,7 @@ export struct FilterStrip {
         .fontColor(this.selectedFilter === preset.id ? $r('app.color.on_dark_secondary') : $r('app.color.ink_tertiary'))
         .maxLines(1)
     }
+    .constraintSize({ minHeight: 40 })
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(12)
     .backgroundColor(
@@ -45,6 +46,7 @@ export struct FilterStrip {
     })
     .animation({ duration: 160, curve: Curve.EaseOut })
     .clickEffect(AppMotion.CLICK_CHIP)
+    .accessibilityText(`${preset.label}，${preset.shortDesc}`)
     .onClick(() => {
       this.onSelect(preset.id);
     })

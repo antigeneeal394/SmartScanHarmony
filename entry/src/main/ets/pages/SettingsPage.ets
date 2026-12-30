@@ -198,60 +198,66 @@ export struct SettingsPage {
 
   @Builder
   private watermarkSheetBuilder() {
-    Column({ space: 14 }) {
-      Text('设置 PDF 默认水印')
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.ink_primary'))
-        .width('100%')
-      Text('为兼容标准 PDF 内置 Helvetica 字体，导出 PDF 时仅对英文/数字 ASCII 水印执行文字叠加，留空表示不添加。')
-        .fontSize(12)
-        .fontColor($r('app.color.ink_secondary'))
-        .lineHeight(18)
-        .width('100%')
-
-      TextInput({ text: this.watermarkDraft, placeholder: '例如：CONFIDENTIAL 或 FOR COPY ONLY' })
-        .height(46)
-        .borderRadius(12)
-        .backgroundColor($r('app.color.surface_input'))
-        .onChange((val: string) => {
-          this.watermarkDraft = val;
-        })
-
-      Row({ space: 12 }) {
-        Button('清除水印')
-          .layoutWeight(1)
-          .height(44)
+    Scroll() {
+      Column({ space: 14 }) {
+        Text('设置 PDF 默认水印')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius(22)
-          .clickEffect(AppMotion.CLICK_BTN)
-          .onClick(() => {
-            const next = DocumentRepository.getInstance().getSettings();
-            next.watermarkText = '';
-            this.save(next);
-            this.showWatermarkSheet = false;
+          .width('100%')
+        Text('为兼容标准 PDF 内置 Helvetica 字体，导出 PDF 时仅对英文/数字 ASCII 水印执行文字叠加，留空表示不添加。')
+          .fontSize(12)
+          .fontColor($r('app.color.ink_secondary'))
+          .lineHeight(18)
+          .width('100%')
+
+        TextInput({ text: this.watermarkDraft, placeholder: '例如：CONFIDENTIAL 或 FOR COPY ONLY' })
+          .height(46)
+          .borderRadius(12)
+          .backgroundColor($r('app.color.surface_input'))
+          .onChange((val: string) => {
+            this.watermarkDraft = val;
           })
 
-        Button('保存')
-          .layoutWeight(1)
-          .height(44)
-          .fontColor(Color.White)
-          .backgroundColor($r('app.color.brand_primary'))
-          .borderRadius(22)
-          .clickEffect(AppMotion.CLICK_BTN)
-          .onClick(() => {
-            const next = DocumentRepository.getInstance().getSettings();
-            next.watermarkText = this.watermarkDraft.trim();
-            this.save(next);
-            this.showWatermarkSheet = false;
-            UiFeedback.showToast(this.getUIContext(), '水印设置已保存');
-          })
+        Row({ space: 12 }) {
+          Button('清除水印')
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 44 })
+            .padding({ top: 8, bottom: 8 })
+            .fontColor($r('app.color.ink_primary'))
+            .backgroundColor($r('app.color.surface_card'))
+            .borderRadius(22)
+            .clickEffect(AppMotion.CLICK_BTN)
+            .onClick(() => {
+              const next = DocumentRepository.getInstance().getSettings();
+              next.watermarkText = '';
+              this.save(next);
+              this.showWatermarkSheet = false;
+            })
+
+          Button('保存')
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 44 })
+            .padding({ top: 8, bottom: 8 })
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.brand_primary'))
+            .borderRadius(22)
+            .clickEffect(AppMotion.CLICK_BTN)
+            .onClick(() => {
+              const next = DocumentRepository.getInstance().getSettings();
+              next.watermarkText = this.watermarkDraft.trim();
+              this.save(next);
+              this.showWatermarkSheet = false;
+              UiFeedback.showToast(this.getUIContext(), '水印设置已保存');
+            })
+        }
+        .width('100%')
       }
       .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: Math.max(24, this.bottomInsetVp + 16) })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(24, this.bottomInsetVp + 16) })
   }
 
   build() {

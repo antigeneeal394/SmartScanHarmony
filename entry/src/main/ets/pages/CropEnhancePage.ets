@@ -609,6 +609,11 @@ export struct CropEnhancePage {
     this.commitActiveToDraft();
     if (this.stepMode === 1) {
       this.refreshFilterPreview();
+    } else {
+      const msg: string = this.activeRotation === 0
+        ? '已恢复默认方向 0°'
+        : `已设顺时针旋转 ${this.activeRotation}°（进入下一步自动应用）`;
+      UiFeedback.showToast(this.getUIContext(), msg);
     }
   }
 
@@ -792,8 +797,9 @@ export struct CropEnhancePage {
           Text('取消')
             .fontSize(15)
             .fontColor($r('app.color.on_dark_primary'))
-            .height(40)
-            .padding({ left: 6, right: 10 })
+            .constraintSize({ minHeight: 40 })
+            .padding({ left: 6, right: 10, top: 8, bottom: 8 })
+            .textAlign(TextAlign.Center)
             .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
@@ -819,7 +825,8 @@ export struct CropEnhancePage {
 
           if (this.stepMode === 0) {
             Button('下一步')
-              .height(40)
+              .constraintSize({ minHeight: 40 })
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.on_dark_primary'))
@@ -832,7 +839,8 @@ export struct CropEnhancePage {
               })
           } else {
             Button('保存')
-              .height(40)
+              .constraintSize({ minHeight: 40 })
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.on_dark_primary'))
@@ -1022,9 +1030,14 @@ export struct CropEnhancePage {
                 this.activeDetectHighConfidence = false;
                 this.commitActiveToDraft();
               })
-              this.toolIconAction($r('sys.symbol.repeat'), '旋转90°', false, () => {
-                this.rotateRight();
-              })
+              this.toolIconAction(
+                $r('sys.symbol.repeat'),
+                this.activeRotation > 0 ? `旋转${this.activeRotation}°` : '旋转90°',
+                this.activeRotation !== 0,
+                () => {
+                  this.rotateRight();
+                }
+              )
             }
             .width('100%')
             .constraintSize({ maxWidth: 680 })

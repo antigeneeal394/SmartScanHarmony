@@ -173,7 +173,7 @@ export struct DocumentCard {
         }
         .width('100%')
 
-        Row() {
+        Row({ space: 6 }) {
           Text(this.folderName)
             .fontSize(11)
             .fontColor($r('app.color.brand_primary'))
@@ -182,12 +182,15 @@ export struct DocumentCard {
             .backgroundColor($r('app.color.brand_primary_soft'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: '64%' })
 
           Blank()
 
           Text(formatDateTime(this.updatedAt).slice(5, 10))
             .fontSize(11)
             .fontColor($r('app.color.ink_tertiary'))
+            .maxLines(1)
+            .flexShrink(0)
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -258,6 +261,9 @@ export struct DocumentCard {
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(4)
             .backgroundColor($r('app.color.brand_primary_soft'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: '58%' })
 
           if (this.hasOcr) {
             Text($r('app.string.doc_ocr_done'))
@@ -266,6 +272,8 @@ export struct DocumentCard {
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(4)
               .backgroundColor($r('app.color.brand_accent_soft'))
+              .maxLines(1)
+              .flexShrink(0)
           }
         }
         .width('100%')

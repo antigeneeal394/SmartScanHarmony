@@ -556,8 +556,14 @@ export struct PageAnnotatePage {
 
   // ---------------- 保存与返回 ----------------
 
+  private disposed: boolean = false;
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+  }
+
   private async saveAnnotations(): Promise<void> {
-    if (this.isSaving) {
+    if (this.isSaving || this.disposed) {
       return;
     }
     if (this.brushOps.length === 0 && this.placedSignatures.length === 0) {
@@ -573,6 +579,9 @@ export struct PageAnnotatePage {
         this.placedSignatures,
         repo.getSettings().jpegQuality
       );
+      if (this.disposed) {
+        return;
+      }
       await repo.updatePageProcessedImage(
         this.routeParam.docId,
         this.routeParam.pageId,
@@ -580,11 +589,15 @@ export struct PageAnnotatePage {
         out.width,
         out.height
       );
-      UiFeedback.showToast(this.getUIContext(), '已保存修改');
-      this.pageStack.pop();
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), '已保存修改');
+        this.pageStack.pop();
+      }
     } catch (err) {
       Logger.error('PageAnnotatePage', `saveAnnotations failed: ${JSON.stringify(err)}`);
-      UiFeedback.showToast(this.getUIContext(), '保存失败，请重试');
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), '保存失败，请重试');
+      }
     } finally {
       this.isSaving = false;
     }
@@ -750,8 +763,9 @@ export struct PageAnnotatePage {
           Text('取消')
             .fontSize(15)
             .fontColor($r('app.color.on_dark_primary'))
-            .height(40)
-            .padding({ left: 6, right: 8 })
+            .constraintSize({ minHeight: 40 })
+            .padding({ left: 6, right: 8, top: 8, bottom: 8 })
+            .textAlign(TextAlign.Center)
             .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
@@ -770,8 +784,9 @@ export struct PageAnnotatePage {
           Text('撤销')
             .fontSize(14)
             .fontColor(this.historyCount > 0 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
-            .height(40)
-            .padding({ left: 8, right: 8 })
+            .constraintSize({ minHeight: 40 })
+            .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+            .textAlign(TextAlign.Center)
             .flexShrink(0)
             .enabled(this.historyCount > 0 && !this.isSaving)
             .clickEffect(AppMotion.CLICK_BTN)
@@ -780,7 +795,8 @@ export struct PageAnnotatePage {
             })
 
           Button(this.isSaving ? '保存中...' : '保存')
-            .height(40)
+            .constraintSize({ minHeight: 40 })
+            .padding({ left: 14, right: 14, top: 8, bottom: 8 })
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.on_dark_primary'))

@@ -200,6 +200,10 @@ declare module '@kit.ArkUI' {
       getMainWindowSync(): Window;
     }
   }
+  export enum KeyboardAvoidMode {
+    OFFSET = 0,
+    RESIZE = 1
+  }
   export class PromptAction {
     showToast(options: { message: string | Resource; duration?: number; bottom?: number | string }): void;
   }
@@ -209,6 +213,7 @@ declare module '@kit.ArkUI' {
     px2vp(value: number): number;
     showAlertDialog(options: Record<string, any>): void;
     animateTo(value: Record<string, any>, event: () => void): void;
+    setKeyboardAvoidMode(value: KeyboardAvoidMode): void;
   }
 }
 declare module '@kit.AbilityKit' {
@@ -776,6 +781,232 @@ function runLayer2StaticAudit() {
     assert.ok(idSrc.includes('WIDE_BREAKPOINT_VP'), 'IdCardScanPage.ets missing wide-screen side-by-side card layout');
     const loupeSrc = fs.readFileSync(path.join(ETS_ROOT, 'components/CropOverlayView.ets'), 'utf8');
     assert.ok(loupeSrc.includes('Math.min(this.canvasW, this.canvasH)'), 'CropOverlayView.ets missing canvas-scaled loupe sizing');
+  });
+
+  check('Deep UI hierarchy (depth <= 9), lexical balance, scrollable sheets, keyboard resize & lifecycle guards', () => {
+    // Load TypeScript compiler from npx cache (guaranteed available after Layer 1)
+    let tsMod = null;
+    const npxCacheBase = path.join(os.homedir(), '.npm/_npx');
+    if (fs.existsSync(npxCacheBase)) {
+      const req = Module.createRequire(import.meta.url);
+      for (const d of fs.readdirSync(npxCacheBase)) {
+        const candidate = path.join(npxCacheBase, d, 'node_modules/typescript');
+        if (fs.existsSync(path.join(candidate, 'package.json'))) {
+          tsMod = req(candidate);
+          break;
+        }
+      }
+    }
+    assert.ok(tsMod, 'TypeScript module must be resolvable for UI lexical & hierarchy analysis');
+
+    const CONTAINERS = new Set([
+      'Column', 'Row', 'Stack', 'Flex', 'Grid', 'List', 'Scroll', 'Swiper',
+      'RelativeContainer', 'GridRow', 'Tabs'
+    ]);
+    const REGEX_PREV = new Set([
+      tsMod.SyntaxKind.OpenParenToken,
+      tsMod.SyntaxKind.OpenBracketToken,
+      tsMod.SyntaxKind.OpenBraceToken,
+      tsMod.SyntaxKind.CommaToken,
+      tsMod.SyntaxKind.SemicolonToken,
+      tsMod.SyntaxKind.ColonToken,
+      tsMod.SyntaxKind.QuestionToken,
+      tsMod.SyntaxKind.EqualsToken,
+      tsMod.SyntaxKind.ReturnKeyword,
+      tsMod.SyntaxKind.CaseKeyword,
+      tsMod.SyntaxKind.ExclamationToken,
+      tsMod.SyntaxKind.AmpersandAmpersandToken,
+      tsMod.SyntaxKind.BarBarToken,
+      tsMod.SyntaxKind.Unknown
+    ]);
+
+    const uiFiles = [
+      ...walkFiles(path.join(ETS_ROOT, 'pages'), '.ets'),
+      ...walkFiles(path.join(ETS_ROOT, 'components'), '.ets')
+    ];
+    assert.ok(uiFiles.length >= 20, `Expected >= 20 UI .ets files, found ${uiFiles.length}`);
+
+    for (const file of uiFiles) {
+      const src = fs.readFileSync(file, 'utf8');
+      const rel = path.relative(ETS_ROOT, file);
+      const scanner = tsMod.createScanner(tsMod.ScriptTarget.Latest, true, tsMod.LanguageVariant.Standard, src);
+      const stack = [];
+      const templateBraceDepths = [];
+      const braceKindStack = [];
+      let parenDepth = 0;
+      let curContainers = 0;
+      let maxContainers = 0;
+      let candidateContainer = false;
+      let pendingContainerParenDepth = null;
+      let expectContainerBodyBrace = false;
+      let prevTok = tsMod.SyntaxKind.Unknown;
+
+      while (true) {
+        let tok = scanner.scan();
+        if (tok === tsMod.SyntaxKind.EndOfFileToken) break;
+        if (
+          (tok === tsMod.SyntaxKind.SlashToken || tok === tsMod.SyntaxKind.SlashEqualsToken) &&
+          REGEX_PREV.has(prevTok)
+        ) {
+          tok = scanner.reScanSlashToken();
+        }
+        if (tok === tsMod.SyntaxKind.TemplateHead) {
+          stack.push('${');
+          templateBraceDepths.push(braceKindStack.length);
+          candidateContainer = false;
+          expectContainerBodyBrace = false;
+        } else if (tok === tsMod.SyntaxKind.OpenParenToken) {
+          stack.push('(');
+          if (candidateContainer && pendingContainerParenDepth === null) {
+            pendingContainerParenDepth = parenDepth;
+          }
+          parenDepth++;
+          candidateContainer = false;
+          expectContainerBodyBrace = false;
+        } else if (tok === tsMod.SyntaxKind.CloseParenToken) {
+          assert.equal(stack.pop(), '(', `${rel}: unbalanced ')'`);
+          parenDepth--;
+          if (pendingContainerParenDepth !== null && parenDepth === pendingContainerParenDepth) {
+            pendingContainerParenDepth = null;
+            expectContainerBodyBrace = true;
+          }
+          candidateContainer = false;
+        } else if (tok === tsMod.SyntaxKind.OpenBracketToken) {
+          stack.push('[');
+          candidateContainer = false;
+          expectContainerBodyBrace = false;
+        } else if (tok === tsMod.SyntaxKind.CloseBracketToken) {
+          assert.equal(stack.pop(), '[', `${rel}: unbalanced ']'`);
+          candidateContainer = false;
+          expectContainerBodyBrace = false;
+        } else if (tok === tsMod.SyntaxKind.OpenBraceToken) {
+          stack.push('{');
+          const isContainer = expectContainerBodyBrace;
+          braceKindStack.push(isContainer);
+          if (isContainer) {
+            curContainers++;
+            if (curContainers > maxContainers) maxContainers = curContainers;
+          }
+          expectContainerBodyBrace = false;
+          candidateContainer = false;
+        } else if (tok === tsMod.SyntaxKind.CloseBraceToken) {
+          if (
+            templateBraceDepths.length > 0 &&
+            templateBraceDepths[templateBraceDepths.length - 1] === braceKindStack.length
+          ) {
+            assert.equal(stack.pop(), '${', `${rel}: unbalanced template '}'`);
+            templateBraceDepths.pop();
+            const resumed = scanner.reScanTemplateToken(false);
+            if (resumed === tsMod.SyntaxKind.TemplateMiddle) {
+              stack.push('${');
+              templateBraceDepths.push(braceKindStack.length);
+            }
+          } else {
+            assert.equal(stack.pop(), '{', `${rel}: unbalanced '}'`);
+            const wasContainer = braceKindStack.pop();
+            if (wasContainer) curContainers--;
+          }
+          candidateContainer = false;
+          expectContainerBodyBrace = false;
+        } else if (tok === tsMod.SyntaxKind.Identifier) {
+          const text = scanner.getTokenText();
+          candidateContainer = prevTok !== tsMod.SyntaxKind.DotToken && CONTAINERS.has(text);
+          expectContainerBodyBrace = false;
+        } else {
+          candidateContainer = false;
+          expectContainerBodyBrace = false;
+        }
+        prevTok = tok;
+      }
+
+      assert.equal(stack.length, 0, `${rel}: unclosed tokens remaining: ${stack.join(',')}`);
+      assert.ok(
+        maxContainers <= 9,
+        `${rel}: layout container nesting depth ${maxContainers} exceeds Huawei performance budget (<= 9)`
+      );
+    }
+
+    // All 9 NavDestination pages must declare .onBackPressed(...)
+    const navPages = [
+      'SmartScanPage.ets',
+      'CropEnhancePage.ets',
+      'DocumentDetailPage.ets',
+      'OcrResultPage.ets',
+      'IdCardScanPage.ets',
+      'PdfPreviewPage.ets',
+      'PrivacyPolicyPage.ets',
+      'PageAnnotatePage.ets',
+      'BookSplitPage.ets'
+    ];
+    for (const page of navPages) {
+      const src = fs.readFileSync(path.join(ETS_ROOT, 'pages', page), 'utf8');
+      assert.ok(src.includes('.onBackPressed('), `${page} must declare .onBackPressed(...) for back-stack protection`);
+    }
+
+    // All 9 non-canvas bindSheet builders must wrap content in Scroll or List for landscape/keyboard/large-font safety
+    const sheetChecks = [
+      ['pages/Index.ets', 'quickScanSheetBuilder'],
+      ['pages/DocumentDetailPage.ets', 'addPageSheetBuilder'],
+      ['pages/DocumentDetailPage.ets', 'renameSheetBuilder'],
+      ['pages/DocumentDetailPage.ets', 'shareSheetBuilder'],
+      ['pages/DocumentsHomePage.ets', 'docMoreSheet'],
+      ['pages/DocumentsHomePage.ets', 'renameSheet'],
+      ['pages/DocumentsHomePage.ets', 'newFolderSheet'],
+      ['pages/SettingsPage.ets', 'watermarkSheetBuilder'],
+      ['pages/ToolboxPage.ets', 'mergeSheetBuilder']
+    ];
+    for (const [rel, builderName] of sheetChecks) {
+      const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+      const start = src.indexOf(`${builderName}(`);
+      assert.ok(start >= 0, `${rel}: missing @Builder ${builderName}`);
+      const nextBoundary = src.slice(start + 1).search(/\n\s*(@Builder|build\s*\(\)|private\s+|aboutTo)/);
+      const body = nextBoundary > 0 ? src.slice(start, start + 1 + nextBoundary) : src.slice(start);
+      assert.ok(
+        body.includes('Scroll(') || body.includes('List('),
+        `${rel} -> ${builderName} must wrap content in Scroll() or List() to prevent landscape/keyboard/font clipping`
+      );
+    }
+
+    // KeyboardAvoidMode.RESIZE in EntryAbility
+    const abilitySrc = fs.readFileSync(path.join(ETS_ROOT, 'entryability/EntryAbility.ets'), 'utf8');
+    assert.ok(
+      abilitySrc.includes('KeyboardAvoidMode.RESIZE') && abilitySrc.includes('setKeyboardAvoidMode'),
+      'EntryAbility.ets must configure KeyboardAvoidMode.RESIZE'
+    );
+
+    // BookSplitPage Image & Canvas 1:1 coordinate frame alignment (no mismatched Image padding)
+    const bookSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/BookSplitPage.ets'), 'utf8');
+    const imgBlock = bookSrc.slice(bookSrc.indexOf('Image(this.getCurrentUri())'), bookSrc.indexOf('Canvas(this.ctx)'));
+    assert.ok(!imgBlock.includes('.padding('), 'BookSplitPage Image must not have separate padding mismatched with Canvas');
+
+    // CropEnhancePage Step 0 visible rotation feedback & OcrResultPage standalone save-button gating
+    const cropSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/CropEnhancePage.ets'), 'utf8');
+    assert.ok(cropSrc.includes('已设顺时针旋转'), 'CropEnhancePage Step 0 rotation must show toast feedback');
+    const ocrSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/OcrResultPage.ets'), 'utf8');
+    assert.ok(
+      ocrSrc.includes('if (this.routeParam.docId.length > 0 && this.routeParam.pageId.length > 0)'),
+      'OcrResultPage must hide save button in standalone OCR mode'
+    );
+
+    // Tablet effective content width subtracting 84vp side rail
+    const homeSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/DocumentsHomePage.ets'), 'utf8');
+    assert.ok(homeSrc.includes('getEffectiveWidthVp'), 'DocumentsHomePage must subtract side rail width on large tablets');
+
+    // Async/resource-holding pages must implement aboutToDisappear + disposed guards
+    for (const page of [
+      'SmartScanPage.ets',
+      'IdCardScanPage.ets',
+      'PageAnnotatePage.ets',
+      'CropEnhancePage.ets',
+      'BookSplitPage.ets',
+      'OcrResultPage.ets',
+      'DocumentDetailPage.ets',
+      'PdfPreviewPage.ets'
+    ]) {
+      const src = fs.readFileSync(path.join(ETS_ROOT, 'pages', page), 'utf8');
+      assert.ok(src.includes('aboutToDisappear'), `${page} missing aboutToDisappear lifecycle hook`);
+      assert.ok(src.includes('this.disposed'), `${page} missing disposed async guard`);
+    }
   });
 }
 

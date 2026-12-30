@@ -214,30 +214,34 @@ struct Index {
 
   @Builder
   private quickScanSheetBuilder() {
-    Column({ space: 12 }) {
-      Text('新建扫描')
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.ink_primary'))
-        .width('100%')
-        .padding({ top: 4 })
+    Scroll() {
+      Column({ space: 12 }) {
+        Text('新建扫描')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink_primary'))
+          .width('100%')
+          .padding({ top: 4 })
 
-      this.quickActionItem($r('sys.symbol.camera'), 'AI 拍照扫描', '自动识别纸张边缘、去畸变与多页连拍', $r('app.color.brand_primary'), () => {
-        this.openAiScanner(ScanLaunchMode.DOCUMENT);
-      })
-      this.quickActionItem($r('sys.symbol.picture'), '从相册导入', '批量选图、离线 AI 矫正、自动拉直与调色', $r('app.color.brand_accent'), () => {
-        this.importFromGallery();
-      })
-      this.quickActionItem($r('sys.symbol.ai_edit'), '试卷去手写', '离线擦除蓝红手写与铅笔迹，还原干净试卷', $r('app.color.brand_primary'), () => {
-        this.importFromGallery(ScanFilterType.REMOVE_HANDWRITING, '试卷去手写');
-      })
-      this.quickActionItem($r('sys.symbol.person_crop_circle_fill'), '证件 1:1 合成', '身份证正反面拼版至 A4 并支持防盗水印', $r('app.color.badge_id'), () => {
-        this.showQuickScanSheet = false;
-        this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
-      })
+        this.quickActionItem($r('sys.symbol.camera'), 'AI 拍照扫描', '自动识别纸张边缘、去畸变与多页连拍', $r('app.color.brand_primary'), () => {
+          this.openAiScanner(ScanLaunchMode.DOCUMENT);
+        })
+        this.quickActionItem($r('sys.symbol.picture'), '从相册导入', '批量选图、离线 AI 矫正、自动拉直与调色', $r('app.color.brand_accent'), () => {
+          this.importFromGallery();
+        })
+        this.quickActionItem($r('sys.symbol.ai_edit'), '试卷去手写', '离线擦除蓝红手写与铅笔迹，还原干净试卷', $r('app.color.brand_primary'), () => {
+          this.importFromGallery(ScanFilterType.REMOVE_HANDWRITING, '试卷去手写');
+        })
+        this.quickActionItem($r('sys.symbol.person_crop_circle_fill'), '证件 1:1 合成', '身份证正反面拼版至 A4 并支持防盗水印', $r('app.color.badge_id'), () => {
+          this.showQuickScanSheet = false;
+          this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
+        })
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
     }
+    .scrollBar(BarState.Off)
     .width('100%')
-    .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
   }
 
   @Builder

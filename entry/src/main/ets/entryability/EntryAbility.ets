@@ -1,5 +1,5 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
-import { UIContext, window } from '@kit.ArkUI';
+import { KeyboardAvoidMode, UIContext, window } from '@kit.ArkUI';
 import { Logger } from '../common/Logger';
 import { StorageKey } from '../common/Constants';
 import { OcrService } from '../service/OcrService';
@@ -60,6 +60,11 @@ export default class EntryAbility extends UIAbility {
       const mainWindow: window.Window = windowStage.getMainWindowSync();
       this.mainWindow = mainWindow;
       const uiContext: UIContext = mainWindow.getUIContext();
+      try {
+        uiContext.setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+      } catch (kbErr) {
+        Logger.warn('EntryAbility', `setKeyboardAvoidMode failed: ${JSON.stringify(kbErr)}`);
+      }
 
       mainWindow.setWindowLayoutFullScreen(true).catch((err: Error) => {
         Logger.warn('EntryAbility', `setWindowLayoutFullScreen failed: ${err.message}`);

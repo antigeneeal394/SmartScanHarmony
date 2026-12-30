@@ -8,6 +8,7 @@ import {
   ScanFilterType,
   ScanPage,
   createDefaultCorners,
+  createDefaultTune,
   defaultScanTitle,
   generateId
 } from '../model/ScanModels';
@@ -145,20 +146,25 @@ export struct BookSplitPage {
   }
 
   private async redetectCurrent(): Promise<void> {
-    if (this.isBusy || this.spreads.length === 0) {
+    if (this.isBusy || this.disposed || this.spreads.length === 0) {
       return;
     }
     this.isBusy = true;
     this.busyText = '正在重新检测中缝...';
     try {
       const ratio: number = await ImageIOService.detectBookGutter(this.spreads[this.currentIdx].sourcePath);
+      if (this.disposed) {
+        return;
+      }
       this.activeSplitRatio = ratio;
       this.spreads[this.currentIdx].splitRatio = ratio;
       this.redrawSplitGuide();
     } catch (err) {
       Logger.warn('BookSplitPage', `redetect failed: ${JSON.stringify(err)}`);
     } finally {
-      this.isBusy = false;
+      if (!this.disposed) {
+        this.isBusy = false;
+      }
     }
   }
 
@@ -224,7 +230,7 @@ export struct BookSplitPage {
   }
 
   private async saveSplitPages(): Promise<void> {
-    if (this.isBusy || this.spreads.length === 0) {
+    if (this.isBusy || this.disposed || this.spreads.length === 0) {
       return;
     }
     this.spreads[this.currentIdx].splitRatio = this.activeSplitRatio;
@@ -235,6 +241,9 @@ export struct BookSplitPage {
     try {
       const resultPages: ScanPage[] = [];
       for (let i = 0; i < this.spreads.length; i++) {
+        if (this.disposed) {
+          return;
+        }
         this.busyText = `正在拆分第 ${i + 1} / ${this.spreads.length} 张书页...`;
         const item: SpreadDraft = this.spreads[i];
         const halves: ProcessedScanOutput[] = await ImageIOService.splitBookSpreadAndSave(
@@ -244,6 +253,9 @@ export struct BookSplitPage {
           this.brightenSpine,
           quality
         );
+        if (this.disposed) {
+          return;
+        }
         for (let h = 0; h < halves.length; h++) {
           resultPages.push({
             id: generateId('pg'),
@@ -255,26 +267,35 @@ export struct BookSplitPage {
             filter: this.selectedFilter,
             corners: createDefaultCorners(),
             ocrText: '',
-            createdAt: Date.now()
+            createdAt: Date.now(),
+            tune: createDefaultTune()
           });
         }
       }
 
       if (this.routeParam.targetDocId.length > 0) {
         await repo.appendPagesToDocument(this.routeParam.targetDocId, resultPages);
-        UiFeedback.showToast(this.getUIContext(), `已拆分并添加 ${resultPages.length} 页`);
-        this.pageStack.pop();
+        if (!this.disposed) {
+          UiFeedback.showToast(this.getUIContext(), `已拆分并添加 ${resultPages.length} 页`);
+          this.pageStack.pop();
+        }
       } else {
         const created = await repo.createDocument(defaultScanTitle('书籍扫描'), resultPages, FolderId.NOTES);
-        UiFeedback.showToast(this.getUIContext(), `已拆分为 ${resultPages.length} 页`);
-        const param: DocumentDetailRouteParam = { docId: created.id };
-        this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+        if (!this.disposed) {
+          UiFeedback.showToast(this.getUIContext(), `已拆分为 ${resultPages.length} 页`);
+          const param: DocumentDetailRouteParam = { docId: created.id };
+          this.pageStack.replacePathByName(RouteName.DOCUMENT_DETAIL, param);
+        }
       }
     } catch (err) {
       Logger.error('BookSplitPage', `saveSplitPages failed: ${JSON.stringify(err)}`);
-      UiFeedback.showToast(this.getUIContext(), '拆分失败，请重试');
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), '拆分失败，请重试');
+      }
     } finally {
-      this.isBusy = false;
+      if (!this.disposed) {
+        this.isBusy = false;
+      }
     }
   }
 
@@ -286,8 +307,9 @@ export struct BookSplitPage {
           Text('取消')
             .fontSize(15)
             .fontColor($r('app.color.on_dark_primary'))
-            .height(40)
-            .padding({ left: 6, right: 10 })
+            .constraintSize({ minHeight: 40 })
+            .padding({ left: 6, right: 10, top: 8, bottom: 8 })
+            .textAlign(TextAlign.Center)
             .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
@@ -321,7 +343,8 @@ export struct BookSplitPage {
           .alignItems(HorizontalAlign.Center)
 
           Button(this.isBusy ? '拆分中...' : '拆为两页')
-            .height(40)
+            .constraintSize({ minHeight: 40 })
+            .padding({ left: 14, right: 14, top: 8, bottom: 8 })
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.on_dark_primary'))
@@ -343,7 +366,7 @@ export struct BookSplitPage {
         })
         .backgroundColor($r('app.color.editor_bar'))
 
-        // 书页预览 + 可拖拽中缝线
+        // 书页预览 + 可拖拽中缝线（Image 与 Canvas 共享完全一致的父 Stack 坐标系，消除中缝线偏移）
         Stack({ alignContent: Alignment.Center }) {
           if (this.spreadCount > 0) {
             Image(this.getCurrentUri())
@@ -353,7 +376,6 @@ export struct BookSplitPage {
               .sourceSize({ width: 1280, height: 1600 })
               .interpolation(ImageInterpolation.Medium)
               .draggable(false)
-              .padding(8)
           }
 
           Canvas(this.ctx)
@@ -407,7 +429,12 @@ export struct BookSplitPage {
         .layoutWeight(1)
         .constraintSize({ minHeight: 140 })
         .width('100%')
-        .padding({ left: this.leftInsetVp, right: this.rightInsetVp })
+        .padding({
+          left: this.leftInsetVp + 8,
+          right: this.rightInsetVp + 8,
+          top: 8,
+          bottom: 8
+        })
         .backgroundColor($r('app.color.editor_bg'))
 
         // 底部控制区
@@ -460,8 +487,8 @@ export struct BookSplitPage {
                   .fontColor($r('app.color.on_dark_primary'))
                   .maxLines(1)
               }
-              .height(40)
-              .padding({ left: 12, right: 12 })
+              .constraintSize({ minHeight: 40 })
+              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
               .borderRadius(20)
               .backgroundColor($r('app.color.editor_busy_bg'))
               .clickEffect(AppMotion.CLICK_CHIP)
@@ -473,9 +500,9 @@ export struct BookSplitPage {
                 .fontSize(12)
                 .fontColor($r('app.color.on_dark_primary'))
                 .maxLines(1)
-                .height(40)
+                .constraintSize({ minHeight: 40 })
                 .textAlign(TextAlign.Center)
-                .padding({ left: 12, right: 12 })
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                 .borderRadius(20)
                 .backgroundColor($r('app.color.editor_busy_bg'))
                 .clickEffect(AppMotion.CLICK_CHIP)
