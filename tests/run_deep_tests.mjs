@@ -625,9 +625,14 @@ function runLayer2StaticAudit() {
     const constantsSrc = fs.readFileSync(path.join(ETS_ROOT, 'common/Constants.ets'), 'utf8');
     const verMatch = constantsSrc.match(/PRIVACY_POLICY_VERSION:\s*number\s*=\s*(\d+)/);
     assert.ok(verMatch && Number(verMatch[1]) >= 3, 'PRIVACY_POLICY_VERSION must be >= 3 for updated individual-developer policy');
-    for (const key of ['PRIVACY_UPDATED_DATE', 'PRIVACY_EFFECTIVE_DATE', 'DEVELOPER_NAME', 'DEVELOPER_EMAIL', 'PRIVACY_RESPONSE_DAYS']) {
+    for (const key of ['PRIVACY_UPDATED_DATE', 'PRIVACY_EFFECTIVE_DATE', 'DEVELOPER_NAME', 'DEVELOPER_EMAIL', 'DEVELOPER_ISSUES_URL', 'PRIVACY_RESPONSE_DAYS']) {
       assert.ok(constantsSrc.includes(key), `Constants.ets missing ${key}`);
     }
+    const devNameMatch = constantsSrc.match(/DEVELOPER_NAME:\s*string\s*=\s*'([^']+)'/);
+    const devEmailMatch = constantsSrc.match(/DEVELOPER_EMAIL:\s*string\s*=\s*'([^']+)'/);
+    const devIssuesMatch = constantsSrc.match(/DEVELOPER_ISSUES_URL:\s*string\s*=\s*'([^']+)'/);
+    assert.ok(devNameMatch && devEmailMatch && devIssuesMatch, 'Developer contact constants must be non-empty string literals');
+    assert.ok(!devEmailMatch[1].includes('example.com'), 'DEVELOPER_EMAIL must not use example.com placeholder');
 
     const dialogSrc = fs.readFileSync(path.join(ETS_ROOT, 'components/PrivacyAgreementDialog.ets'), 'utf8');
     const contentSrc = fs.readFileSync(path.join(ETS_ROOT, 'components/PrivacyPolicyContent.ets'), 'utf8');
@@ -639,6 +644,10 @@ function runLayer2StaticAudit() {
     assert.ok(dialogSrc.includes('FontWeight.Bold') && dialogSrc.includes('敏感个人信息'), 'First-launch dialog must bold-highlight sensitive personal info');
     assert.ok(contentSrc.includes('FontWeight.Bold') && contentSrc.includes('身份证等证件正反面照片') && contentSrc.includes('手写电子签名矢量笔画'), 'PrivacyPolicyContent must bold-highlight ID photos and handwritten signatures');
     assert.ok(!htmlVisible.includes('上架前请'), 'docs/privacy_policy.html must not contain visible placeholder instruction text outside HTML comments');
+    assert.ok(!htmlVisible.includes('example.com'), 'docs/privacy_policy.html must not contain example.com placeholder');
+    assert.ok(htmlVisible.includes(devNameMatch[1]), 'docs/privacy_policy.html developer name must match Constants.ets');
+    assert.ok(htmlVisible.includes(devEmailMatch[1]), 'docs/privacy_policy.html developer email must match Constants.ets');
+    assert.ok(htmlVisible.includes(devIssuesMatch[1]), 'docs/privacy_policy.html developer issues URL must match Constants.ets');
 
     const mandatoryDisclosures = [
       '敏感个人信息',

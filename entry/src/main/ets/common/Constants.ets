@@ -40,10 +40,12 @@ export class AppConstants {
   public static readonly PRIVACY_POLICY_VERSION: number = 3; // v3：个人开发者上架合规版（含敏感信息显著提示、剪贴板/系统备份、未成年人保护）
   public static readonly PRIVACY_UPDATED_DATE: string = '2026年12月30日';
   public static readonly PRIVACY_EFFECTIVE_DATE: string = '2026年12月30日';
-  /** 个人开发者主体名称：提交华为应用市场上架前，请替换为华为实名认证的个人姓名。 */
-  public static readonly DEVELOPER_NAME: string = '智扫扫描个人开发者';
-  /** 个人开发者联系邮箱：提交华为应用市场上架前，请替换为本人真实可收信的邮箱地址。 */
-  public static readonly DEVELOPER_EMAIL: string = 'smartscan-support@example.com';
+  /** 个人开发者主体名称（已同步 GitHub 账号；华为上架时若需与实名一致可直接替换为真实姓名）。 */
+  public static readonly DEVELOPER_NAME: string = 'antigeneeal394';
+  /** 个人开发者联系邮箱（已同步 GitHub 账号邮箱；如需接收外部邮件可替换为个人常用邮箱）。 */
+  public static readonly DEVELOPER_EMAIL: string = '368874013+antigeneeal394@users.noreply.github.com';
+  /** 开源项目问题与隐私反馈通道。 */
+  public static readonly DEVELOPER_ISSUES_URL: string = 'https://github.com/antigeneeal394/SmartScanHarmony/issues';
   public static readonly PRIVACY_RESPONSE_DAYS: string = '15 个工作日内';
   public static readonly MAX_PROCESSING_SIDE: number = 1800;
   public static readonly THUMBNAIL_MAX_SIDE: number = 480;

@@ -181,6 +181,8 @@ export struct PrivacyPolicyContent {
         Span(`${AppConstants.DEVELOPER_NAME}\n`)
         Span('• 联系邮箱：').fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
         Span(`${AppConstants.DEVELOPER_EMAIL}\n`)
+        Span('• 问题与隐私反馈：').fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
+        Span(`${AppConstants.DEVELOPER_ISSUES_URL}\n`)
         Span('我们将在收到您的反馈并核验情况后的 ')
         Span(AppConstants.PRIVACY_RESPONSE_DAYS).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
         Span(' 予以回复和处理。')
