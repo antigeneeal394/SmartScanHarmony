@@ -614,6 +614,49 @@ function runLayer2StaticAudit() {
     const missing = criticalKeys.filter((k) => !obfLines.has(k));
     assert.deepEqual(missing, [], `obfuscation-rules.txt missing persisted/route keys: ${missing.join(', ')}`);
   });
+
+  check('Huawei AppGallery Section 7 privacy compliance (hilog redaction, bold sensitive-info notice, HTML & in-app parity)', () => {
+    const loggerSrc = fs.readFileSync(path.join(ETS_ROOT, 'common/Logger.ets'), 'utf8');
+    assert.ok(
+      loggerSrc.includes("'[%{public}s] %{private}s'"),
+      'Logger.ets must redact business messages with %{private}s in Release builds'
+    );
+
+    const constantsSrc = fs.readFileSync(path.join(ETS_ROOT, 'common/Constants.ets'), 'utf8');
+    const verMatch = constantsSrc.match(/PRIVACY_POLICY_VERSION:\s*number\s*=\s*(\d+)/);
+    assert.ok(verMatch && Number(verMatch[1]) >= 3, 'PRIVACY_POLICY_VERSION must be >= 3 for updated individual-developer policy');
+    for (const key of ['PRIVACY_UPDATED_DATE', 'PRIVACY_EFFECTIVE_DATE', 'DEVELOPER_NAME', 'DEVELOPER_EMAIL', 'PRIVACY_RESPONSE_DAYS']) {
+      assert.ok(constantsSrc.includes(key), `Constants.ets missing ${key}`);
+    }
+
+    const dialogSrc = fs.readFileSync(path.join(ETS_ROOT, 'components/PrivacyAgreementDialog.ets'), 'utf8');
+    const contentSrc = fs.readFileSync(path.join(ETS_ROOT, 'components/PrivacyPolicyContent.ets'), 'utf8');
+    const htmlPath = path.join(ROOT, 'docs/privacy_policy.html');
+    assert.ok(fs.existsSync(htmlPath), 'docs/privacy_policy.html must exist for AppGallery web hosting / AGC sync');
+    const htmlRaw = fs.readFileSync(htmlPath, 'utf8');
+    const htmlVisible = htmlRaw.replace(/<!--[\s\S]*?-->/g, '');
+
+    assert.ok(dialogSrc.includes('FontWeight.Bold') && dialogSrc.includes('敏感个人信息'), 'First-launch dialog must bold-highlight sensitive personal info');
+    assert.ok(contentSrc.includes('FontWeight.Bold') && contentSrc.includes('身份证等证件正反面照片') && contentSrc.includes('手写电子签名矢量笔画'), 'PrivacyPolicyContent must bold-highlight ID photos and handwritten signatures');
+    assert.ok(!htmlVisible.includes('上架前请'), 'docs/privacy_policy.html must not contain visible placeholder instruction text outside HTML comments');
+
+    const mandatoryDisclosures = [
+      '敏感个人信息',
+      '身份证等证件正反面照片',
+      '手写电子签名矢量笔画',
+      '系统剪贴板',
+      '华为云备份',
+      '手机克隆',
+      '未成年人',
+      '撤回',
+      '清除全部数据'
+    ];
+    for (const term of mandatoryDisclosures) {
+      assert.ok(contentSrc.includes(term), `PrivacyPolicyContent.ets missing mandatory disclosure: ${term}`);
+      assert.ok(htmlVisible.includes(term), `docs/privacy_policy.html missing mandatory disclosure: ${term}`);
+    }
+    assert.ok(htmlVisible.includes('15 个工作日内'), 'docs/privacy_policy.html missing 15 working days SLA');
+  });
 }
 
 // ============================================================================

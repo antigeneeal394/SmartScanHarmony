@@ -37,7 +37,14 @@ export class AppConstants {
   public static readonly PREF_KEY_PRIVACY_VERSION: string = 'privacy_agreed_version';
   public static readonly PREF_KEY_SIGNATURES: string = 'saved_signatures_json';
   /** 隐私政策版本号：政策内容更新时 +1，已同意旧版本的用户会被重新询问。 */
-  public static readonly PRIVACY_POLICY_VERSION: number = 2; // v2：新增碰一碰分享说明
+  public static readonly PRIVACY_POLICY_VERSION: number = 3; // v3：个人开发者上架合规版（含敏感信息显著提示、剪贴板/系统备份、未成年人保护）
+  public static readonly PRIVACY_UPDATED_DATE: string = '2026年12月30日';
+  public static readonly PRIVACY_EFFECTIVE_DATE: string = '2026年12月30日';
+  /** 个人开发者主体名称：提交华为应用市场上架前，请替换为华为实名认证的个人姓名。 */
+  public static readonly DEVELOPER_NAME: string = '智扫扫描个人开发者';
+  /** 个人开发者联系邮箱：提交华为应用市场上架前，请替换为本人真实可收信的邮箱地址。 */
+  public static readonly DEVELOPER_EMAIL: string = 'smartscan-support@example.com';
+  public static readonly PRIVACY_RESPONSE_DAYS: string = '15 个工作日内';
   public static readonly MAX_PROCESSING_SIDE: number = 1800;
   public static readonly THUMBNAIL_MAX_SIDE: number = 480;
   public static readonly DEFAULT_JPEG_QUALITY: number = 88;

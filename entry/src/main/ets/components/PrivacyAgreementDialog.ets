@@ -1,12 +1,13 @@
 import { AppMotion } from '../common/Motion';
+import { PrivacyPolicyContent } from './PrivacyPolicyContent';
 
 /**
  * 首次启动隐私政策弹窗。
  *
- * 依据《应用审核指南》《应用隐私合规 Checklist》：
- * - 首次启动以弹窗等显著方式提示用户阅读隐私政策；
+ * 依据《华为应用市场审核指南》第 7 章与《应用隐私合规 Checklist》：
+ * - 首次启动以弹窗显著方式提示用户阅读隐私政策，并对敏感个人信息采用加粗/高亮提示；
  * - "同意"必须由用户主动点击，不得默认勾选；同意前不进行任何个人信息处理；
- * - 提供"不同意"选项，不同意时给出说明并允许用户主动退出，而不是强制退出或反复骚扰弹窗。
+ * - 提供明确"不同意"选项，不同意时给出说明并允许用户主动退出，不强制退出、不反复弹窗。
  */
 @CustomDialog
 export struct PrivacyAgreementDialog {
@@ -24,20 +25,30 @@ export struct PrivacyAgreementDialog {
 
       Scroll() {
         Column({ space: 10 }) {
-          Text($r('app.string.privacy_dialog_summary'))
-            .fontSize(14)
-            .lineHeight(22)
-            .fontColor($r('app.color.ink_secondary'))
+          Text() {
+            Span('在使用前，请您仔细阅读《隐私政策》。我们承诺：')
+            Span('所有扫描图片、识别文字与导出文件仅在本机端侧处理和保存，零敏感权限、零第三方 SDK、绝不联网上传。')
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.ink_primary'))
+            Span('仅当您主动使用「证件 1:1 合成」或「手写签名」时，会在本机处理')
+            Span('身份证件照片、手写签名笔画等敏感个人信息')
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.brand_primary'))
+            Span('，您可随时在设置中一键彻底删除或撤回同意。点击“同意”即表示您已阅读并同意《隐私政策》。')
+          }
+          .fontSize(14)
+          .lineHeight(22)
+          .fontColor($r('app.color.ink_secondary'))
+          .width('100%')
 
           if (this.showFullText) {
-            Text($r('app.string.privacy_policy_full'))
-              .fontSize(13)
-              .lineHeight(21)
-              .fontColor($r('app.color.ink_secondary'))
+            Divider().color($r('app.color.border_subtle'))
+            PrivacyPolicyContent({ compact: true })
               .transition(AppMotion.panelTransition())
           } else {
             Text($r('app.string.privacy_view_full'))
               .fontSize(14)
+              .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.brand_primary'))
               .height(40)
               .clickEffect(AppMotion.CLICK_CHIP)
@@ -52,7 +63,7 @@ export struct PrivacyAgreementDialog {
         .alignItems(HorizontalAlign.Start)
         .width('100%')
       }
-      .constraintSize({ maxHeight: 360 })
+      .constraintSize({ maxHeight: 380 })
       .scrollBar(BarState.Auto)
       .width('100%')
 
@@ -80,7 +91,8 @@ export struct PrivacyAgreementDialog {
       }
       .width('100%')
     }
-    .width('100%')
+    .width('90%')
+    .constraintSize({ maxWidth: 440 })
     .padding(24)
     .backgroundColor($r('app.color.surface_page'))
     .borderRadius(24)

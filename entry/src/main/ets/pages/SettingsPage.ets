@@ -56,7 +56,7 @@ export struct SettingsPage {
     UiFeedback.showConfirmDialog(
       this.getUIContext(),
       '清除全部数据',
-      '将永久删除本机所有扫描文档、识别文字与导出文件，且无法恢复。',
+      '将永久删除本机所有扫描文档、识别文字、手写签名与导出文件，且无法恢复。',
       '取消',
       '全部删除',
       true,

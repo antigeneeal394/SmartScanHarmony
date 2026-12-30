@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>智扫扫描（SmartScan）隐私政策</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --ink: #1f2328;
+      --muted: #57606a;
+      --brand: #0a9e7d;
+      --brand-soft: rgba(10, 158, 125, 0.10);
+      --border: rgba(31, 35, 40, 0.10);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --card: #161b22;
+        --ink: #e6edf3;
+        --muted: #8b949e;
+        --brand: #2dd4bf;
+        --brand-soft: rgba(45, 212, 191, 0.12);
+        --border: rgba(240, 246, 252, 0.12);
+      }
+    }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.75;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+    }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    .meta { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+    .highlight {
+      background: var(--brand-soft);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 20px;
+      font-size: 14px;
+    }
+    .highlight-title { color: var(--brand); font-weight: 700; margin-bottom: 6px; }
+    h2 { font-size: 17px; margin: 22px 0 8px; }
+    p, li { color: var(--muted); font-size: 14px; margin: 8px 0; }
+    strong { color: var(--ink); }
+    .sensitive { color: var(--brand); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>智扫扫描（SmartScan）隐私政策</h1>
+    <p class="meta">更新日期：2026年12月30日 · 生效日期：2026年12月30日</p>
+
+    <div class="highlight">
+      <div class="highlight-title">隐私保护核心承诺与敏感信息提示</div>
+      <div>
+        本应用为纯本地离线扫描工具，<strong>不申请相机、存储、位置、网络等敏感权限，不接入任何第三方 SDK 或广告，不向任何服务器上传数据。</strong>
+        当您主动使用「证件 1:1 合成」或「手写电子签名」时，本应用仅在本机处理您的
+        <span class="sensitive">身份证件照片、手写签名笔画等敏感个人信息</span>，并仅保存于您的设备私有沙箱中，随时可一键彻底删除。
+      </div>
+    </div>
+
+    <h2>一、我们如何收集与处理您的信息</h2>
+    <p>本应用由个人开发者（<strong>智扫扫描个人开发者</strong>）开发和运营。仅在您主动操作相应功能时，于本机端侧处理以下信息：</p>
+    <p><strong>1. 文档图片与识别数据：</strong>您主动拍摄或从相册选取的文档图片、裁剪坐标、调色参数、OCR 文字识别结果、文档标题与文件夹分类，仅用于生成扫描件、全文检索及导出 PDF/长图，全部保存在本机应用私有沙箱目录与本地数据库中。</p>
+    <p><span class="sensitive">2. 敏感个人信息处理说明（请重点阅读）：</span>当您主动使用「证件 1:1 合成」或「签字涂抹」功能时，应用会在本机处理您提供的<strong>身份证等证件正反面照片</strong>与<strong>手写电子签名矢量笔画</strong>，处理目的仅限于在本地生成 A4 拼版图片或在扫描页上落章签字。上述敏感个人信息<strong>绝不会离开您的设备或上传至任何云端服务器</strong>；拒绝提供仅影响对应单项功能，不影响其他文档扫描功能。</p>
+    <p>3. 零无关信息收集：本应用不收集设备标识符（OAID / UDID / IMEI）、位置信息、通讯录、通话记录、短信、应用安装列表等任何其他个人信息。</p>
+
+    <h2>二、系统能力调用、权限与第三方 SDK 说明</h2>
+    <p>1. 零敏感权限设计：本应用未声明网络、相机、媒体库读写、位置等敏感系统权限。拍照扫描通过系统「文档扫描」控件完成，相册导入通过系统图片选择器（PhotoViewPicker）完成，文件导出通过系统文件保存选择器（DocumentViewPicker）完成，上述能力均由 HarmonyOS 系统授权，仅在您主动触发时单次访问您选定的文件。</p>
+    <p>2. 端侧 AI 文字识别：OCR 识别调用 HarmonyOS 系统端侧文字识别能力，全程在您的设备本地完成，不上传图片或文字。</p>
+    <p>3. 分享与碰一碰分享：您点击「分享」或将手机顶部与另一台支持设备轻碰时，由 HarmonyOS 系统分享面板 / 华为分享服务通过蓝牙或 Wi-Fi 直连将您选定的文件发送至您指定的目标应用或设备，文件不经过本应用服务器，本应用不获取接收方设备或账号信息。</p>
+    <p><strong>4. 系统剪贴板说明：</strong>仅当您在文字识别结果页主动点击「复制」按钮时，应用会将识别文本<strong>写入系统剪贴板</strong>，便于您粘贴使用；本应用<strong>绝不会主动读取或监控</strong>您的剪贴板内容。</p>
+    <p>5. 第三方 SDK 声明：本应用未集成任何第三方商业 SDK（无广告 SDK、无统计埋点 SDK、无推送或社交登录 SDK），不向任何第三方共享、转让或公开披露您的个人信息。</p>
+
+    <h2>三、信息存储、安全保护与系统备份</h2>
+    <p>1. 本地加密存储：文档元数据保存在 HarmonyOS 关系型数据库（安全等级 SecurityLevel.S3）中，扫描图片与导出文件保存在应用私有沙箱目录，其他应用无权直接访问；生产环境运行日志已启用系统隐私脱敏机制，不记录用户文档内容。</p>
+    <p>2. 存储期限与删除：数据仅留存在您的本机设备中，直至您主动删除或卸载本应用。卸载应用后，系统将自动清除应用私有沙箱中的全部数据。</p>
+    <p>3. 系统云备份与手机克隆说明：本应用适配了 HarmonyOS 系统备份恢复框架。仅当您在系统设置中主动开启「华为云备份」或使用「手机克隆」换机时，操作系统会依据您的系统级授权对本应用沙箱数据进行加密备份或本机迁移；本应用本身不设立服务器，也不会主动联网上传您的数据。</p>
+
+    <h2>四、您的个人信息权利</h2>
+    <p>1. 查阅与更正：您可随时在应用内查阅全部扫描文档与识别文本，并进行重命名、编辑文本、重新裁剪或调整分类。</p>
+    <p>2. 删除数据：您可随时删除单个页面、单个文档或已保存的手写签名，也可前往「设置 &gt; 清理 PDF 临时导出缓存」或「设置 &gt; 清除全部数据」，一键永久删除本机所有扫描图片、导出文件、签名与数据库记录。</p>
+    <p>3. 撤回同意：您可随时在「设置 &gt; 隐私 &gt; 撤回隐私政策同意」中撤回授权；撤回后应用将退出，下次打开时会重新征求您的同意（撤回不会删除您已保存的本机文档）。</p>
+
+    <h2>五、未成年人个人信息保护</h2>
+    <p>我们高度重视未成年人的个人信息保护。如您为未满 18 周岁的未成年人（尤其是未满 14 周岁的儿童），请在您的父母或其他监护人陪同、指导下仔细阅读本政策，并在征得监护人同意后再使用本应用。本应用不主动识别或收集未成年人身份信息，全部扫描与识别数据仅存本机；监护人可随时通过「设置 &gt; 清除全部数据」或卸载应用彻底删除全部数据。</p>
+
+    <h2>六、本政策如何更新</h2>
+    <p>当本应用功能或个人信息处理规则发生变更时，我们会适时修订本隐私政策，更新顶部「更新日期」「生效日期」及政策版本号。如变更涉及敏感个人信息或核心处理规则的重大调整，我们会在您下次启动应用时再次通过弹窗显著展示并重新征得您的明确同意。</p>
+
+    <h2>七、联系我们</h2>
+    <p>如您对本隐私政策或个人信息保护有任何疑问、意见或投诉建议，请通过以下方式联系开发者：</p>
+    <!-- 上架前请将下方运营主体（个人开发者实名认证姓名）与联系邮箱与 entry/src/main/ets/common/Constants.ets 保持 100% 一致 -->
+    <ul>
+      <li><strong>运营主体（个人开发者）：</strong>智扫扫描个人开发者</li>
+      <li><strong>联系邮箱：</strong>smartscan-support@example.com</li>
+    </ul>
+    <p>我们将在收到您的反馈并核验情况后的 <strong>15 个工作日内</strong> 予以回复和处理。</p>
+  </main>
+</body>
+</html>
