@@ -76,9 +76,9 @@ function resolveTscCommand() {
   const npxCacheBase = path.join(os.homedir(), '.npm/_npx');
   if (fs.existsSync(npxCacheBase)) {
     for (const d of fs.readdirSync(npxCacheBase)) {
-      const candidate = path.join(npxCacheBase, d, 'node_modules/.bin/tsc');
+      const candidate = path.join(npxCacheBase, d, 'node_modules/typescript/bin/tsc');
       if (fs.existsSync(candidate)) {
-        return { cmd: candidate, prefixArgs: [] };
+        return { cmd: process.execPath, prefixArgs: [candidate] };
       }
     }
   }
@@ -225,7 +225,10 @@ declare module '@kit.AbilityKit' {
     onApplicationBackground(): void;
   }
   export namespace common {
-    export interface Context { filesDir: string; }
+    export interface ResourceManager {
+      getRawFileContent(path: string): Promise<Uint8Array>;
+    }
+    export interface Context { filesDir: string; resourceManager: ResourceManager; }
     export interface ApplicationContext {
       setColorMode(colorMode: ConfigurationConstant.ColorMode): void;
       on(type: 'applicationStateChange', callback: ApplicationStateChangeCallback): void;
@@ -666,6 +669,46 @@ function runLayer2StaticAudit() {
     }
     assert.ok(htmlVisible.includes('15 个工作日内'), 'docs/privacy_policy.html missing 15 working days SLA');
   });
+
+  check('Bundled rawfile/demo JPEGs & standalone demo_samples files exist with valid binary headers', () => {
+    const rawFiles = [
+      'demo_contract_p1.jpg',
+      'demo_contract_p2.jpg',
+      'demo_invoice_p1.jpg',
+      'demo_exam_raw.jpg',
+      'demo_exam_clean.jpg',
+      'demo_note_p1.jpg',
+      'demo_id_sheet.jpg'
+    ];
+    for (const f of rawFiles) {
+      const full = path.join(RES_ROOT, 'rawfile/demo', f);
+      assert.ok(fs.existsSync(full), `Missing rawfile/demo/${f}`);
+      const buf = fs.readFileSync(full);
+      assert.ok(buf.length > 5000 && buf[0] === 0xFF && buf[1] === 0xD8, `Invalid JPEG header in rawfile/demo/${f}`);
+    }
+    const sampleJpgs = [
+      '01_tilted_contract_shadow.jpg',
+      '02_handwritten_exam_paper.jpg',
+      '03_book_double_spread.jpg',
+      '04_whiteboard_meeting.jpg',
+      '05_sample_card_front.jpg',
+      '06_sample_card_back.jpg'
+    ];
+    for (const f of sampleJpgs) {
+      const full = path.join(ROOT, 'demo_samples', f);
+      assert.ok(fs.existsSync(full), `Missing demo_samples/${f}`);
+      const buf = fs.readFileSync(full);
+      assert.ok(buf.length > 5000 && buf[0] === 0xFF && buf[1] === 0xD8, `Invalid JPEG header in demo_samples/${f}`);
+    }
+    for (const pdf of ['sample_contract_exported.pdf', 'sample_invoice_exported.pdf']) {
+      const full = path.join(ROOT, 'demo_samples', pdf);
+      assert.ok(fs.existsSync(full), `Missing demo_samples/${pdf}`);
+      const head = fs.readFileSync(full).subarray(0, 8).toString('ascii');
+      assert.equal(head, '%PDF-1.4', `Invalid PDF header in demo_samples/${pdf}`);
+    }
+    assert.ok(fs.existsSync(path.join(ROOT, 'demo_samples/sample_ocr_export.md')), 'Missing demo_samples/sample_ocr_export.md');
+    assert.ok(fs.existsSync(path.join(ROOT, 'demo_samples/README.md')), 'Missing demo_samples/README.md');
+  });
 }
 
 // ============================================================================
@@ -827,6 +870,7 @@ async function runLayer3ServiceIntegration(outRoot, tmpDir) {
   const reqMod = Module.createRequire(import.meta.url);
   try {
     const { DocumentRepository } = reqMod(path.join(outRoot, 'service/DocumentRepository.js'));
+    const { DemoDataService } = reqMod(path.join(outRoot, 'service/DemoDataService.js'));
     const { StorageService } = reqMod(path.join(outRoot, 'service/StorageService.js'));
     const { KnockShareService } = reqMod(path.join(outRoot, 'service/KnockShareService.js'));
     const { AppConstants, FolderId } = reqMod(path.join(outRoot, 'common/Constants.js'));
@@ -843,6 +887,9 @@ async function runLayer3ServiceIntegration(outRoot, tmpDir) {
     fs.mkdirSync(sandboxDir, { recursive: true });
     const ctx = {
       filesDir: sandboxDir,
+      resourceManager: {
+        getRawFileContent: async (rawPath) => new Uint8Array(fs.readFileSync(path.join(RES_ROOT, 'rawfile', rawPath)))
+      },
       getApplicationContext: () => ({
         on: (_ev, cb) => appStateCbs.push(cb),
         off: (_ev, cb) => {
@@ -1092,6 +1139,51 @@ async function runLayer3ServiceIntegration(outRoot, tmpDir) {
       assert.equal(repo.getSignatures().length, 0);
       assert.equal(fs.existsSync(orphanScan), false, 'Orphan scans/ file must be wiped');
       assert.equal(fs.existsSync(orphanExport), false, 'Orphan exports/ file must be wiped');
+      assert.equal(fs.readdirSync(StorageService.getScansDir()).length, 0);
+      assert.equal(fs.readdirSync(StorageService.getExportsDir()).length, 0);
+    });
+
+    await checkAsync('DemoDataService seeds 5 real docs + valid 2-page PDF + signature idempotently & wipes cleanly', async () => {
+      const res1 = await DemoDataService.loadDemoData(ctx);
+      assert.equal(res1.addedDocs, 5, 'Should add all 5 demo documents');
+      assert.equal(res1.skippedDocs, 0);
+      assert.equal(res1.addedSignatures, 1);
+      assert.equal(res1.generatedPdf, true);
+      assert.equal(repo.getDocumentCount(), 5);
+      assert.equal(repo.getTotalPageCount(), 6, '5 demo docs have 2+1+1+1+1 = 6 pages');
+      assert.equal(repo.getSignatures().length, 1);
+
+      // Verify OCR search across seeded documents & valid binary files on disk
+      const contractHits = repo.queryDocuments(FolderId.CONTRACTS, '星海商业', SortMode.UPDATED_DESC);
+      assert.equal(contractHits.length, 1);
+      const contract = contractHits[0];
+      assert.equal(contract.isStarred, true);
+      assert.equal(contract.pages.length, 2);
+      assert.ok(contract.pdfPath.length > 0 && fs.existsSync(contract.pdfPath), 'Contract sample PDF must exist on disk');
+      const pdfText = fs.readFileSync(contract.pdfPath, 'latin1');
+      assert.ok(pdfText.startsWith('%PDF-1.4'), 'Generated demo PDF must start with %PDF-1.4');
+      assert.ok(pdfText.includes('/Count 2') && pdfText.includes('SMARTSCAN DEMO'));
+
+      const invHits = repo.queryDocuments(FolderId.INVOICES, '1,672.60', SortMode.UPDATED_DESC);
+      assert.equal(invHits.length, 1);
+
+      // Verify raw handwritten exam original differs from cleaned processed image
+      const examHits = repo.queryDocuments(FolderId.NOTES, '高等数学', SortMode.UPDATED_DESC);
+      assert.equal(examHits.length, 1);
+      assert.notEqual(examHits[0].pages[0].originalPath, examHits[0].pages[0].processedPath);
+      assert.ok(fs.existsSync(examHits[0].pages[0].originalPath) && fs.existsSync(examHits[0].pages[0].processedPath));
+
+      // Second call must be strictly idempotent
+      const res2 = await DemoDataService.loadDemoData(ctx);
+      assert.equal(res2.addedDocs, 0);
+      assert.equal(res2.skippedDocs, 5);
+      assert.equal(res2.addedSignatures, 0);
+      assert.equal(repo.getDocumentCount(), 5);
+
+      // Clear all wipes every seeded scan, PDF, signature, and RDB row cleanly
+      await repo.clearAllDocuments();
+      assert.equal(repo.getDocumentCount(), 0);
+      assert.equal(repo.getSignatures().length, 0);
       assert.equal(fs.readdirSync(StorageService.getScansDir()).length, 0);
       assert.equal(fs.readdirSync(StorageService.getExportsDir()).length, 0);
     });

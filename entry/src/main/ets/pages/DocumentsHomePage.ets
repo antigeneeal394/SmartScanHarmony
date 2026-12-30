@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { AppConstants, FolderId, RouteName, StorageKey } from '../common/Constants';
 import {
   CropEnhanceRouteParam,
@@ -9,6 +10,7 @@ import {
   ViewLayoutMode,
   defaultScanTitle
 } from '../model/ScanModels';
+import { DemoDataService, DemoLoadResult } from '../service/DemoDataService';
 import { DocumentRepository } from '../service/DocumentRepository';
 import { ExportShareService } from '../service/ExportShareService';
 import { DocumentCard, DocumentCardDataSource } from '../components/DocumentCard';
@@ -32,6 +34,7 @@ export struct DocumentsHomePage {
   private dataSource: DocumentCardDataSource = new DocumentCardDataSource();
   private searchTimer: number = -1;
   private isPicking: boolean = false;
+  @State isLoadingDemo: boolean = false;
   @State folders: ScanFolder[] = [];
   @State selectedFolderId: string = FolderId.ALL;
   @State keyword: string = '';
@@ -207,6 +210,33 @@ export struct DocumentsHomePage {
       UiFeedback.showToast(this.getUIContext(), '未选择图片');
     } finally {
       this.isPicking = false;
+    }
+  }
+
+  private async loadDemoSamples(): Promise<void> {
+    if (this.isLoadingDemo) {
+      return;
+    }
+    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
+    if (context === null) {
+      return;
+    }
+    this.isLoadingDemo = true;
+    try {
+      const res: DemoLoadResult = await DemoDataService.loadDemoData(context);
+      this.selectedFolderId = FolderId.ALL;
+      this.keyword = '';
+      this.refreshList();
+      if (res.addedDocs > 0) {
+        UiFeedback.showToast(this.getUIContext(), `已加载 ${res.addedDocs} 份演示文档、示例 PDF 与示范签名`);
+      } else {
+        UiFeedback.showToast(this.getUIContext(), '演示文档已存在');
+      }
+    } catch (err) {
+      Logger.warn('DocumentsHomePage', `loadDemoSamples failed: ${JSON.stringify(err)}`);
+      UiFeedback.showToast(this.getUIContext(), '加载演示文档失败，请重试');
+    } finally {
+      this.isLoadingDemo = false;
     }
   }
 
@@ -620,6 +650,9 @@ export struct DocumentsHomePage {
               ? '换个关键词试试，或清除筛选查看全部文档'
               : '支持 AI 边缘识别、透视矫正、签字打码、离线 OCR 与 PDF 压缩导出',
             actionLabel: this.keyword.length > 0 ? '清除搜索' : '开始扫描',
+            secondaryActionLabel: this.keyword.length === 0 && this.totalDocCount === 0
+              ? (this.isLoadingDemo ? '正在加载演示数据...' : '加载演示文档')
+              : '',
             onAction: () => {
               if (this.keyword.length > 0) {
                 this.keyword = '';
@@ -627,6 +660,9 @@ export struct DocumentsHomePage {
               } else {
                 this.onRequestScan();
               }
+            },
+            onSecondaryAction: () => {
+              this.loadDemoSamples();
             }
           })
         }

@@ -6,7 +6,9 @@ export struct EmptyStateView {
   @Prop title: string = '暂无扫描文档';
   @Prop subtitle: string = '点击下方扫描按钮拍摄纸质文档，或从相册导入照片';
   @Prop actionLabel: string = '立即扫描';
+  @Prop secondaryActionLabel: string = '';
   onAction: () => void = () => {};
+  onSecondaryAction: () => void = () => {};
 
   build() {
     Column({ space: 12 }) {
@@ -46,6 +48,21 @@ export struct EmptyStateView {
           .clickEffect(AppMotion.CLICK_BTN)
           .onClick(() => {
             this.onAction();
+          })
+      }
+
+      if (this.secondaryActionLabel.length > 0) {
+        Button(this.secondaryActionLabel)
+          .height(40)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.brand_primary'))
+          .backgroundColor($r('app.color.brand_primary_soft'))
+          .borderRadius(20)
+          .padding({ left: 22, right: 22 })
+          .clickEffect(AppMotion.CLICK_BTN)
+          .onClick(() => {
+            this.onSecondaryAction();
           })
       }
     }
