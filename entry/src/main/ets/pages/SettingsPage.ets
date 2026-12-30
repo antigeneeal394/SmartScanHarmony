@@ -15,7 +15,6 @@ import {
   formatFileSize,
   getFilterLabel
 } from '../model/ScanModels';
-import { DemoDataService, DemoLoadResult } from '../service/DemoDataService';
 import { DocumentRepository } from '../service/DocumentRepository';
 import { StorageService } from '../service/StorageService';
 
@@ -31,7 +30,6 @@ export struct SettingsPage {
   @State exportsBytes: number = 0;
   @State showWatermarkSheet: boolean = false;
   @State watermarkDraft: string = '';
-  @State isLoadingDemo: boolean = false;
 
   aboutToAppear(): void {
     this.loadSettings();
@@ -51,31 +49,6 @@ export struct SettingsPage {
       this.exportsBytes = exportsSize as number;
     } catch (err) {
       Logger.warn('SettingsPage', `refreshStorage failed: ${JSON.stringify(err)}`);
-    }
-  }
-
-  private async handleLoadDemoData(): Promise<void> {
-    if (this.isLoadingDemo) {
-      return;
-    }
-    const context: common.UIAbilityContext | null = UiFeedback.getHostAbilityContext(this.getUIContext());
-    if (context === null) {
-      return;
-    }
-    this.isLoadingDemo = true;
-    try {
-      const res: DemoLoadResult = await DemoDataService.loadDemoData(context);
-      await this.refreshStorage();
-      if (res.addedDocs > 0) {
-        UiFeedback.showToast(this.getUIContext(), `已加载 ${res.addedDocs} 份演示文档与示例 PDF`);
-      } else {
-        UiFeedback.showToast(this.getUIContext(), '演示文档已存在，可在首页直接体验');
-      }
-    } catch (err) {
-      Logger.warn('SettingsPage', `handleLoadDemoData failed: ${JSON.stringify(err)}`);
-      UiFeedback.showToast(this.getUIContext(), '演示数据加载失败，请重试');
-    } finally {
-      this.isLoadingDemo = false;
     }
   }
 
@@ -418,7 +391,7 @@ export struct SettingsPage {
         .backgroundColor($r('app.color.surface_card'))
         .border({ width: 0.6, color: $r('app.color.border_subtle') })
 
-        this.sectionTitle('存储空间与演示数据')
+        this.sectionTitle('存储空间')
         Column() {
           Row() {
             Column({ space: 2 }) {
@@ -439,17 +412,6 @@ export struct SettingsPage {
           }
           .width('100%')
           .padding(14)
-
-          Divider().color($r('app.color.border_subtle')).margin({ left: 14, right: 14 })
-
-          this.settingRow(
-            '加载演示数据与示例文件',
-            '导入 5 份分类示例扫描件、多页 PDF 与示范签名',
-            this.isLoadingDemo ? '加载中...' : '一键加载',
-            () => {
-              this.handleLoadDemoData();
-            }
-          )
 
           Divider().color($r('app.color.border_subtle')).margin({ left: 14, right: 14 })
 

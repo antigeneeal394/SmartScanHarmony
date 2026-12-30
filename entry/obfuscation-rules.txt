@@ -95,7 +95,3 @@ shadowStrength
 handwritingScore
 needsOcrPreprocess
 amounts
-addedDocs
-skippedDocs
-addedSignatures
-generatedPdf

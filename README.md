@@ -77,7 +77,9 @@ SmartScanHarmony/
 │           ├── components/            # DocumentCard(@Reusable) / KnockShareCard / PrivacyAgreementDialog / CropOverlayView / FilterStrip / EmptyStateView
 │           └── pages/                 # Navigation + NavPathStack 全部页面（含 PageAnnotatePage / BookSplitPage）
 ├── entry/src/test/LocalUnit.test.ets  # DevEco Studio Hypium 单元测试用例
-└── tests/run_core_tests.mjs           # Linux/Node 端核心算法严格 TS 编译与 13 项单测脚本
+└── tests/
+    ├── run_core_tests.mjs             # 核心算法严格 TS 编译与 25 项核心单测脚本
+    └── run_deep_tests.mjs             # 5 层深度静态/集成/算法/性能/上线门禁测试脚本
 ```
 
 ## 在 DevEco Studio 中打开与运行
@@ -85,16 +87,31 @@ SmartScanHarmony/
 1. 安装 **DevEco Studio 5.0.0 Release 及以上版本**（配套 HarmonyOS 5.0+ SDK，API 12+）。
 2. 选择 **Open** → 打开 `SmartScanHarmony/` 目录。
 3. 等待 hvigor 自动同步工程配置。
-4. 进入 **File → Project Structure → Signing Configs**，勾选自动签名（Auto-sign）并连接 HarmonyOS 5.0+ 真机（或模拟器）。
-   - 注意：`Vision Kit DocumentScanner` 与 `Core Vision Kit textRecognition` 的完整 AI 模型需在 HarmonyOS 5.0+ 真机上运行；相册导入、四点透视矫正、6 种滤镜、证件 A4 合成、PDF 导出与文档管理在真机及模拟器上均可直接运行。
+4. 进入 **File → Project Structure → Signing Configs**，调试阶段勾选自动签名（Auto-sign）并连接 HarmonyOS 5.0+ 真机（或模拟器）。
+   - 注意：`Vision Kit DocumentScanner` 与 `Core Vision Kit textRecognition` 的完整 AI 模型需在 HarmonyOS 5.0+ 真机上运行；相册导入、多假设离线 AI 边缘识别、亚像素磁吸裁剪、8 种扫描滤镜、手写签字涂抹、书页拆分、证件 A4 合成、PDF 压缩导出与文档管理在真机及模拟器上均可直接运行。
 5. 点击 **Run 'entry'** 部署启动。
 
-## 在命令行验证核心算法引擎
+## 打包上线（HarmonyOS AppGallery Release `.app`）
 
-当前 Linux 环境无 DevEco Studio GUI，已提供基于严格 TypeScript（`strict: true`）的独立测试脚本验证全部纯 ArkTS 核心算法：
+工程已完成发布前清理（零演示数据与冗余资源、已启用 Release 代码与属性混淆、已补齐个人开发者隐私合规、`.gitignore` 已屏蔽签名证书与密钥文件）：
+
+1. **核对包名与版本**：检查 `AppScope/app.json5` 中的 `bundleName`（需与华为 AppGallery Connect 创建的 HarmonyOS 应用包名一致）、`versionCode` 与 `versionName`。
+2. **配置正式发布签名（Release Signing）**：
+   - 在 DevEco Studio 打开 **File → Project Structure → Project → Signing Configs**，取消勾选 *Automatically generate signature*，填入 AGC 申请的发布证书（`.cer`）、发布 Profile（`.p7b`）与本地密钥库（`.p12`）。
+   - 切勿将包含真实签名密码的 `build-profile.json5` 改动或 `.p12`/`.p7b`/`.cer` 提交到公开仓库。
+3. **切换构建模式为 `release` 并生成上架包**：
+   - 在 DevEco Studio 右上角将 Build Mode 切换为 **`release`**（会自动启用 `entry/build-profile.json5` 中的混淆与 `entry/obfuscation-rules.txt` 白名单）。
+   - 菜单选择 **Build → Build Hap(s)/APP(s) → Build APP(s)**，输出用于华为应用市场提交的 `.app` 文件（位于 `build/outputs/default/`）。
+4. **AGC 隐私政策与合规核对**：
+   - 可将仓库内的 `docs/privacy_policy.html` 托管（如 GitHub Pages）作为 AGC 后台填写的独立隐私政策链接；确认 `Constants.ets` 与 `docs/privacy_policy.html` 中的个人开发者主体名与联系邮箱与 AGC 实名信息一致。
+
+## 在命令行验证核心算法与上线门禁
+
+当前 Linux 环境无 DevEco Studio GUI，已提供严格 TypeScript（`strict: true`）全量测试脚本：
 
 ```bash
 node tests/run_core_tests.mjs
+node tests/run_deep_tests.mjs
 ```
 
 ## 关键 HarmonyOS 5.0 API 兼容性说明

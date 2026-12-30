@@ -124,13 +124,18 @@ export class ImageIOService {
   }
 
   public static async rgbaToPixelMap(img: RgbaImage): Promise<image.PixelMap> {
-    const buf: ArrayBuffer = img.data.buffer.slice(img.data.byteOffset, img.data.byteOffset + img.data.byteLength);
-    const opts: image.InitializationOptions = {
-      size: { width: img.width, height: img.height },
-      pixelFormat: image.PixelMapFormat.RGBA_8888,
-      editable: true
-    };
-    return await image.createPixelMap(buf, opts);
+    try {
+      const buf: ArrayBuffer = img.data.buffer.slice(img.data.byteOffset, img.data.byteOffset + img.data.byteLength);
+      const opts: image.InitializationOptions = {
+        size: { width: img.width, height: img.height },
+        pixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: true
+      };
+      return await image.createPixelMap(buf, opts);
+    } catch (err) {
+      Logger.error('ImageIOService', `rgbaToPixelMap failed: ${JSON.stringify(err)}`);
+      throw new Error('图像位图创建失败');
+    }
   }
 
   public static async saveRgbaAsJpeg(

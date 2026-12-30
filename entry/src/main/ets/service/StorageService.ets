@@ -160,30 +160,6 @@ export class StorageService {
     }
   }
 
-  /** 异步写入二进制数据到沙箱文件，避免加载演示数据或导出大文件时阻塞 UI 线程。 */
-  public static async writeBytesAsync(filePath: string, data: Uint8Array): Promise<void> {
-    let file: fileIo.File | null = null;
-    try {
-      file = await fileIo.open(
-        filePath,
-        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-      );
-      const copyBuf: ArrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
-      await fileIo.write(file.fd, copyBuf);
-    } catch (err) {
-      Logger.error('StorageService', `writeBytesAsync failed: ${JSON.stringify(err)}`);
-      throw new Error(`写入文件失败: ${filePath}`);
-    } finally {
-      if (file !== null) {
-        try {
-          await fileIo.close(file);
-        } catch (e) {
-          Logger.warn('StorageService', `close writeBytesAsync failed: ${JSON.stringify(e)}`);
-        }
-      }
-    }
-  }
-
   public static async writeTextAsync(filePath: string, content: string): Promise<void> {
     let file: fileIo.File | null = null;
     try {
