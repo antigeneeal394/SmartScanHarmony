@@ -64,6 +64,9 @@ export struct PdfPreviewPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
+  @StorageProp(StorageKey.WINDOW_HEIGHT_VP) windowHeightVp: number = 844;
   @Prop routeParam: PdfPreviewRouteParam = {
     docId: '',
     pdfPath: '',
@@ -254,6 +257,9 @@ export struct PdfPreviewPage {
       .fontWeight(this.compression === level ? FontWeight.Bold : FontWeight.Regular)
       .fontColor(this.compression === level ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
       .textAlign(TextAlign.Center)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .padding({ left: 6, right: 6 })
       .layoutWeight(1)
       .constraintSize({ minHeight: 40 })
       .borderRadius(20)
@@ -292,14 +298,21 @@ export struct PdfPreviewPage {
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.ink_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
         }
         .width('100%')
-        .padding({ left: 8, right: 14, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .padding({
+          left: Math.max(8, this.leftInsetVp + 8),
+          right: Math.max(14, this.rightInsetVp + 14),
+          top: Math.max(10, this.topInsetVp + 6),
+          bottom: 10
+        })
         .backgroundColor($r('app.color.surface_card'))
         .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
 
-        // 统一 List + LazyForEach + cachedCount(2) 按需加载多页预览图，满足长列表性能规范
+        // 统一 List + LazyForEach + cachedCount(2) 按需加载多页预览图，平板居中限幅 840vp
         List({ space: 14 }) {
           ListItem() {
             // PDF Summary Card
@@ -380,7 +393,9 @@ export struct PdfPreviewPage {
                 Column({ space: 6 }) {
                   Image(item.uri)
                     .width('100%')
-                    .constraintSize({ maxHeight: 420 })
+                    .constraintSize({
+                      maxHeight: Math.max(220, Math.min(560, Math.round(this.windowHeightVp * 0.54)))
+                    })
                     .objectFit(ImageFit.Contain)
                     .sourceSize({ width: 720, height: 1000 })
                     .interpolation(ImageInterpolation.Medium)
@@ -403,46 +418,63 @@ export struct PdfPreviewPage {
         .cachedCount(2)
         .layoutWeight(1)
         .width('100%')
-        .padding(16)
+        .constraintSize({ maxWidth: 840 })
+        .padding({
+          left: Math.max(16, this.leftInsetVp + 16),
+          right: Math.max(16, this.rightInsetVp + 16),
+          top: 16,
+          bottom: 16
+        })
         .scrollBar(BarState.Off)
 
-        Row({ space: 12 }) {
-          Button($r('app.string.save_to_files'))
-            .layoutWeight(1)
-            .height(48)
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.ink_primary'))
-            .backgroundColor($r('app.color.surface_card'))
-            .borderRadius(24)
-            .border({ width: 0.8, color: $r('app.color.border_subtle') })
-            .enabled(!this.isRebuilding)
-            .clickEffect(AppMotion.CLICK_BTN)
-            .onClick(() => {
-              this.savePdf();
-            })
+        Row() {
+          Row({ space: 12 }) {
+            Button($r('app.string.save_to_files'))
+              .layoutWeight(1)
+              .height(48)
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.ink_primary'))
+              .backgroundColor($r('app.color.surface_card'))
+              .borderRadius(24)
+              .border({ width: 0.8, color: $r('app.color.border_subtle') })
+              .enabled(!this.isRebuilding)
+              .clickEffect(AppMotion.CLICK_BTN)
+              .onClick(() => {
+                this.savePdf();
+              })
 
-          Button($r('app.string.share_to_apps'))
-            .layoutWeight(1)
-            .height(48)
-            .fontSize(15)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(Color.White)
-            .backgroundColor($r('app.color.brand_primary'))
-            .borderRadius(24)
-            .enabled(!this.isRebuilding)
-            .clickEffect(AppMotion.CLICK_BTN)
-            .onClick(() => {
-              this.sharePdf();
-            })
+            Button($r('app.string.share_to_apps'))
+              .layoutWeight(1)
+              .height(48)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Color.White)
+              .backgroundColor($r('app.color.brand_primary'))
+              .borderRadius(24)
+              .enabled(!this.isRebuilding)
+              .clickEffect(AppMotion.CLICK_BTN)
+              .onClick(() => {
+                this.sharePdf();
+              })
+          }
+          .width('100%')
+          .constraintSize({ maxWidth: 840 })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 10, bottom: Math.max(14, this.bottomInsetVp + 8) })
+        .justifyContent(FlexAlign.Center)
+        .padding({
+          left: Math.max(16, this.leftInsetVp + 16),
+          right: Math.max(16, this.rightInsetVp + 16),
+          top: 10,
+          bottom: Math.max(14, this.bottomInsetVp + 8)
+        })
         .backgroundColor($r('app.color.surface_elevated'))
         .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
       }
       .width('100%')
       .height('100%')
+      .alignItems(HorizontalAlign.Center)
       .backgroundColor($r('app.color.surface_page'))
     }
     .hideTitleBar(true)

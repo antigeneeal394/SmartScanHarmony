@@ -1,4 +1,4 @@
-import { FolderId, RouteName, StorageKey } from '../common/Constants';
+import { AppConstants, FolderId, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
 import { UiFeedback } from '../common/UiFeedback';
@@ -23,6 +23,9 @@ export struct IdCardScanPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
+  @StorageProp(StorageKey.WINDOW_WIDTH_VP) windowWidthVp: number = 390;
 
   @State frontPath: string = '';
   @State backPath: string = '';
@@ -229,7 +232,12 @@ export struct IdCardScanPage {
             .layoutWeight(1)
         }
         .width('100%')
-        .padding({ left: 8, right: 14, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .padding({
+          left: Math.max(8, this.leftInsetVp + 8),
+          right: Math.max(14, this.rightInsetVp + 14),
+          top: Math.max(10, this.topInsetVp + 6),
+          bottom: 10
+        })
         .backgroundColor($r('app.color.surface_card'))
         .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
 
@@ -241,13 +249,33 @@ export struct IdCardScanPage {
               .lineHeight(18)
               .width('100%')
 
-            this.cardSlot('正面（人像面）', '点击选择证件正面照片', this.frontPath, () => {
-              this.pickSide(true);
-            })
+            if (this.windowWidthVp >= AppConstants.WIDE_BREAKPOINT_VP) {
+              Row({ space: 14 }) {
+                Column() {
+                  this.cardSlot('正面（人像面）', '点击选择证件正面照片', this.frontPath, () => {
+                    this.pickSide(true);
+                  })
+                }
+                .layoutWeight(1)
 
-            this.cardSlot('反面（国徽面）', '点击选择证件反面照片', this.backPath, () => {
-              this.pickSide(false);
-            })
+                Column() {
+                  this.cardSlot('反面（国徽面）', '点击选择证件反面照片', this.backPath, () => {
+                    this.pickSide(false);
+                  })
+                }
+                .layoutWeight(1)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
+            } else {
+              this.cardSlot('正面（人像面）', '点击选择证件正面照片', this.frontPath, () => {
+                this.pickSide(true);
+              })
+
+              this.cardSlot('反面（国徽面）', '点击选择证件反面照片', this.backPath, () => {
+                this.pickSide(false);
+              })
+            }
 
             // Filter & security hatch controls
             Column({ space: 12 }) {
@@ -299,8 +327,14 @@ export struct IdCardScanPage {
           }
           .width('100%')
           .constraintSize({ maxWidth: 840 })
-          .padding(16)
+          .padding({
+            left: Math.max(16, this.leftInsetVp + 16),
+            right: Math.max(16, this.rightInsetVp + 16),
+            top: 16,
+            bottom: 16
+          })
         }
+        .align(Alignment.Top)
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
@@ -308,6 +342,7 @@ export struct IdCardScanPage {
         Row() {
           Button(this.isGenerating ? '正在合成 A4 复印件...' : '合成 A4 复印件并保存')
             .width('100%')
+            .constraintSize({ maxWidth: 840 })
             .height(48)
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
@@ -320,7 +355,13 @@ export struct IdCardScanPage {
             })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 10, bottom: Math.max(14, this.bottomInsetVp + 8) })
+        .justifyContent(FlexAlign.Center)
+        .padding({
+          left: Math.max(16, this.leftInsetVp + 16),
+          right: Math.max(16, this.rightInsetVp + 16),
+          top: 10,
+          bottom: Math.max(14, this.bottomInsetVp + 8)
+        })
         .backgroundColor($r('app.color.surface_elevated'))
         .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
       }

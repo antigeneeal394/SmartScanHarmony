@@ -45,6 +45,9 @@ export struct PageAnnotatePage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
+  @StorageProp(StorageKey.WINDOW_HEIGHT_VP) windowHeightVp: number = 844;
   @Prop routeParam: PageAnnotateRouteParam = {
     docId: '',
     pageId: '',
@@ -672,7 +675,7 @@ export struct PageAnnotatePage {
           })
       }
       .width('100%')
-      .height(176)
+      .height(Math.max(120, Math.min(200, Math.round(this.windowHeightVp * 0.24))))
       .borderRadius(14)
       .backgroundColor(Color.White)
       .border({ width: 1, color: $r('app.color.border_subtle') })
@@ -720,10 +723,13 @@ export struct PageAnnotatePage {
         .fontSize(12)
         .fontWeight(this.activeMode === mode ? FontWeight.Bold : FontWeight.Regular)
         .fontColor(this.activeMode === mode ? $r('app.color.editor_accent') : $r('app.color.on_dark_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .layoutWeight(1)
     .constraintSize({ minHeight: 48 })
     .justifyContent(FlexAlign.Center)
+    .padding({ left: 2, right: 2 })
     .clickEffect(AppMotion.CLICK_BTN)
     .accessibilityText(label)
     .onClick(() => {
@@ -746,6 +752,7 @@ export struct PageAnnotatePage {
             .fontColor($r('app.color.on_dark_primary'))
             .height(40)
             .padding({ left: 6, right: 8 })
+            .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.handleBack();
@@ -755,6 +762,8 @@ export struct PageAnnotatePage {
             .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.on_dark_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
             .textAlign(TextAlign.Center)
 
@@ -763,6 +772,7 @@ export struct PageAnnotatePage {
             .fontColor(this.historyCount > 0 ? $r('app.color.on_dark_primary') : $r('app.color.on_dark_disabled'))
             .height(40)
             .padding({ left: 8, right: 8 })
+            .flexShrink(0)
             .enabled(this.historyCount > 0 && !this.isSaving)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
@@ -776,6 +786,7 @@ export struct PageAnnotatePage {
             .fontColor($r('app.color.on_dark_primary'))
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(20)
+            .flexShrink(0)
             .enabled(!this.isSaving)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
@@ -783,7 +794,12 @@ export struct PageAnnotatePage {
             })
         }
         .width('100%')
-        .padding({ left: 10, right: 12, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .padding({
+          left: Math.max(10, this.leftInsetVp + 10),
+          right: Math.max(12, this.rightInsetVp + 12),
+          top: Math.max(10, this.topInsetVp + 6),
+          bottom: 10
+        })
         .backgroundColor($r('app.color.editor_bar'))
 
         // 主编辑画布
@@ -832,7 +848,9 @@ export struct PageAnnotatePage {
           }
         }
         .layoutWeight(1)
+        .constraintSize({ minHeight: 140 })
         .width('100%')
+        .padding({ left: this.leftInsetVp, right: this.rightInsetVp })
         .backgroundColor($r('app.color.editor_bg'))
 
         // 底部模式控制区
@@ -911,6 +929,7 @@ export struct PageAnnotatePage {
                   Text('大小')
                     .fontSize(12)
                     .fontColor($r('app.color.on_dark_secondary'))
+                    .flexShrink(0)
                   Slider({ value: this.activeSigScalePct, min: 14, max: 65, step: 1 })
                     .layoutWeight(1)
                     .selectedColor($r('app.color.editor_accent'))
@@ -927,62 +946,74 @@ export struct PageAnnotatePage {
                     .padding({ left: 10, right: 8, top: 8, bottom: 8 })
                     .constraintSize({ minHeight: 40 })
                     .textAlign(TextAlign.Center)
+                    .flexShrink(0)
                     .clickEffect(AppMotion.CLICK_BTN)
                     .onClick(() => {
                       this.removeSelectedSignature();
                     })
                 }
                 .width('100%')
+                .constraintSize({ maxWidth: 680 })
                 .padding({ left: 16, right: 16 })
               } else {
                 Text('点击签名放入页面，拖动签名可自由调整位置')
                   .fontSize(12)
                   .fontColor($r('app.color.on_dark_tertiary'))
+                  .padding({ left: 16, right: 16 })
+                  .textAlign(TextAlign.Center)
               }
             }
             .width('100%')
+            .alignItems(HorizontalAlign.Center)
             .transition(AppMotion.panelTransition())
           } else {
-            // 涂白擦除 / 马赛克：笔刷粗细 + 一句话说明
+            // 涂白擦除 / 马赛克：笔刷粗细横向可滚防溢出 + 一句话说明
             Column({ space: 8 }) {
-              Row({ space: 10 }) {
-                Text('画笔')
-                  .fontSize(12)
-                  .fontColor($r('app.color.on_dark_secondary'))
-                ForEach(BRUSH_LABELS, (label: string, idx: number) => {
-                  Text(label)
-                    .fontSize(13)
-                    .fontWeight(this.brushSizeIdx === idx ? FontWeight.Bold : FontWeight.Regular)
-                    .fontColor(this.brushSizeIdx === idx ? $r('app.color.editor_bg') : $r('app.color.on_dark_primary'))
-                    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-                    .constraintSize({ minHeight: 40 })
-                    .textAlign(TextAlign.Center)
-                    .borderRadius(20)
-                    .backgroundColor(this.brushSizeIdx === idx ? $r('app.color.editor_accent') : $r('app.color.editor_busy_bg'))
-                    .animation({ duration: 150, curve: Curve.EaseOut })
-                    .clickEffect(AppMotion.CLICK_CHIP)
-                    .onClick(() => {
-                      this.brushSizeIdx = idx;
-                    })
-                }, (label: string) => label)
-
-                Blank()
-
-                if (this.historyCount > 0) {
-                  Text('清空')
+              Scroll() {
+                Row({ space: 8 }) {
+                  Text('画笔')
                     .fontSize(12)
-                    .fontColor($r('app.color.on_dark_tertiary'))
-                    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                    .constraintSize({ minHeight: 40 })
-                    .textAlign(TextAlign.Center)
-                    .clickEffect(AppMotion.CLICK_BTN)
-                    .onClick(() => {
-                      this.resetAll();
-                    })
+                    .fontColor($r('app.color.on_dark_secondary'))
+                    .maxLines(1)
+                  ForEach(BRUSH_LABELS, (label: string, idx: number) => {
+                    Text(label)
+                      .fontSize(13)
+                      .fontWeight(this.brushSizeIdx === idx ? FontWeight.Bold : FontWeight.Regular)
+                      .fontColor(this.brushSizeIdx === idx ? $r('app.color.editor_bg') : $r('app.color.on_dark_primary'))
+                      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                      .constraintSize({ minHeight: 40 })
+                      .textAlign(TextAlign.Center)
+                      .borderRadius(20)
+                      .backgroundColor(this.brushSizeIdx === idx ? $r('app.color.editor_accent') : $r('app.color.editor_busy_bg'))
+                      .animation({ duration: 150, curve: Curve.EaseOut })
+                      .clickEffect(AppMotion.CLICK_CHIP)
+                      .onClick(() => {
+                        this.brushSizeIdx = idx;
+                      })
+                  }, (label: string) => label)
+
+                  Blank()
+
+                  if (this.historyCount > 0) {
+                    Text('清空')
+                      .fontSize(12)
+                      .fontColor($r('app.color.on_dark_tertiary'))
+                      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                      .constraintSize({ minHeight: 40 })
+                      .textAlign(TextAlign.Center)
+                      .clickEffect(AppMotion.CLICK_BTN)
+                      .onClick(() => {
+                        this.resetAll();
+                      })
+                  }
                 }
+                .constraintSize({ minWidth: '100%' })
+                .padding({ left: 16, right: 16 })
               }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
               .width('100%')
-              .padding({ left: 16, right: 16 })
+              .constraintSize({ maxWidth: 680 })
 
               Text(
                 this.activeMode === 1
@@ -993,8 +1024,10 @@ export struct PageAnnotatePage {
                 .fontColor($r('app.color.on_dark_tertiary'))
                 .padding({ left: 16, right: 16 })
                 .width('100%')
+                .constraintSize({ maxWidth: 680 })
             }
             .width('100%')
+            .alignItems(HorizontalAlign.Center)
             .transition(AppMotion.panelTransition())
           }
 
@@ -1004,10 +1037,17 @@ export struct PageAnnotatePage {
             this.modeTab(2, $r('sys.symbol.eye_slash'), '隐私马赛克')
           }
           .width('100%')
+          .constraintSize({ maxWidth: 680 })
           .padding({ top: 4 })
         }
         .width('100%')
-        .padding({ top: 10, bottom: Math.max(12, this.bottomInsetVp + 6) })
+        .alignItems(HorizontalAlign.Center)
+        .padding({
+          left: this.leftInsetVp,
+          right: this.rightInsetVp,
+          top: 10,
+          bottom: Math.max(12, this.bottomInsetVp + 6)
+        })
         .backgroundColor($r('app.color.editor_bar'))
       }
       .width('100%')

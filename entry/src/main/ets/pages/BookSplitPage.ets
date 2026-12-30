@@ -34,6 +34,8 @@ export struct BookSplitPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
   @Prop routeParam: BookSplitRouteParam = {
     imagePaths: [],
     targetDocId: ''
@@ -280,12 +282,13 @@ export struct BookSplitPage {
     NavDestination() {
       Column() {
         // 顶部暗色栏
-        Row() {
+        Row({ space: 8 }) {
           Text('取消')
             .fontSize(15)
             .fontColor($r('app.color.on_dark_primary'))
             .height(40)
             .padding({ left: 6, right: 10 })
+            .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               if (!this.isBusy) {
@@ -293,25 +296,29 @@ export struct BookSplitPage {
               }
             })
 
-          Blank()
-
           Column({ space: 2 }) {
             Text('书页对开拆分')
               .fontSize(16)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.on_dark_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
             if (this.spreadCount > 1) {
               Text(`第 ${this.currentIdx + 1} / ${this.spreadCount} 张 · 共拆出 ${this.spreadCount * 2} 页`)
                 .fontSize(11)
                 .fontColor($r('app.color.on_dark_tertiary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             } else {
               Text('左右拖动中缝线微调拆分位置')
                 .fontSize(11)
                 .fontColor($r('app.color.on_dark_tertiary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }
-
-          Blank()
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Center)
 
           Button(this.isBusy ? '拆分中...' : '拆为两页')
             .height(40)
@@ -320,6 +327,7 @@ export struct BookSplitPage {
             .fontColor($r('app.color.on_dark_primary'))
             .backgroundColor($r('app.color.brand_primary'))
             .borderRadius(20)
+            .flexShrink(0)
             .enabled(!this.isBusy)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
@@ -327,7 +335,12 @@ export struct BookSplitPage {
             })
         }
         .width('100%')
-        .padding({ left: 12, right: 12, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .padding({
+          left: Math.max(12, this.leftInsetVp + 10),
+          right: Math.max(12, this.rightInsetVp + 10),
+          top: Math.max(10, this.topInsetVp + 6),
+          bottom: 10
+        })
         .backgroundColor($r('app.color.editor_bar'))
 
         // 书页预览 + 可拖拽中缝线
@@ -392,7 +405,9 @@ export struct BookSplitPage {
           }
         }
         .layoutWeight(1)
+        .constraintSize({ minHeight: 140 })
         .width('100%')
+        .padding({ left: this.leftInsetVp, right: this.rightInsetVp })
         .backgroundColor($r('app.color.editor_bg'))
 
         // 底部控制区
@@ -433,59 +448,75 @@ export struct BookSplitPage {
             }
           })
 
-          Row({ space: 10 }) {
-            Row({ space: 4 }) {
-              SymbolGlyph($r('sys.symbol.rectangle_split_2x1'))
-                .fontSize(15)
-                .fontColor([$r('app.color.on_dark_primary')])
-              Text('自动找中缝')
-                .fontSize(12)
-                .fontColor($r('app.color.on_dark_primary'))
-            }
-            .height(40)
-            .padding({ left: 12, right: 12 })
-            .borderRadius(20)
-            .backgroundColor($r('app.color.editor_busy_bg'))
-            .clickEffect(AppMotion.CLICK_CHIP)
-            .onClick(() => {
-              this.redetectCurrent();
-            })
-
-            Text('居中 50%')
-              .fontSize(12)
-              .fontColor($r('app.color.on_dark_primary'))
+          // 横向自适应滚动容器：常规/宽屏左右贴边分布，320vp 小屏或大字号下平滑滚动不截断
+          Scroll() {
+            Row({ space: 10 }) {
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.rectangle_split_2x1'))
+                  .fontSize(15)
+                  .fontColor([$r('app.color.on_dark_primary')])
+                Text('自动找中缝')
+                  .fontSize(12)
+                  .fontColor($r('app.color.on_dark_primary'))
+                  .maxLines(1)
+              }
               .height(40)
-              .textAlign(TextAlign.Center)
               .padding({ left: 12, right: 12 })
               .borderRadius(20)
               .backgroundColor($r('app.color.editor_busy_bg'))
               .clickEffect(AppMotion.CLICK_CHIP)
               .onClick(() => {
-                this.activeSplitRatio = 0.5;
-                if (this.spreads.length > 0) {
-                  this.spreads[this.currentIdx].splitRatio = 0.5;
-                }
-                this.redrawSplitGuide();
+                this.redetectCurrent();
               })
 
-            Blank()
-
-            Row({ space: 6 }) {
-              Text('去中缝阴影')
+              Text('居中 50%')
                 .fontSize(12)
-                .fontColor($r('app.color.on_dark_secondary'))
-              Toggle({ type: ToggleType.Switch, isOn: this.brightenSpine })
-                .selectedColor($r('app.color.brand_primary'))
-                .onChange((isOn: boolean) => {
-                  this.brightenSpine = isOn;
+                .fontColor($r('app.color.on_dark_primary'))
+                .maxLines(1)
+                .height(40)
+                .textAlign(TextAlign.Center)
+                .padding({ left: 12, right: 12 })
+                .borderRadius(20)
+                .backgroundColor($r('app.color.editor_busy_bg'))
+                .clickEffect(AppMotion.CLICK_CHIP)
+                .onClick(() => {
+                  this.activeSplitRatio = 0.5;
+                  if (this.spreads.length > 0) {
+                    this.spreads[this.currentIdx].splitRatio = 0.5;
+                  }
+                  this.redrawSplitGuide();
                 })
+
+              Blank()
+
+              Row({ space: 6 }) {
+                Text('去中缝阴影')
+                  .fontSize(12)
+                  .fontColor($r('app.color.on_dark_secondary'))
+                  .maxLines(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.brightenSpine })
+                  .selectedColor($r('app.color.brand_primary'))
+                  .onChange((isOn: boolean) => {
+                    this.brightenSpine = isOn;
+                  })
+              }
             }
+            .constraintSize({ minWidth: '100%' })
+            .padding({ left: 14, right: 14 })
           }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
           .width('100%')
-          .padding({ left: 14, right: 14 })
+          .constraintSize({ maxWidth: 760 })
         }
         .width('100%')
-        .padding({ top: 10, bottom: Math.max(12, this.bottomInsetVp + 6) })
+        .alignItems(HorizontalAlign.Center)
+        .padding({
+          left: this.leftInsetVp,
+          right: this.rightInsetVp,
+          top: 10,
+          bottom: Math.max(12, this.bottomInsetVp + 6)
+        })
         .backgroundColor($r('app.color.editor_bar'))
       }
       .width('100%')

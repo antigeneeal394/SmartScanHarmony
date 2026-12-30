@@ -35,6 +35,8 @@ export struct SmartScanPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
   @Prop routeParam: SmartScanRouteParam = { mode: ScanLaunchMode.DOCUMENT, targetDocId: '' };
   @State scannerSupported: boolean = false;
   private docScanConfig: DocumentScannerConfig | null = null;
@@ -177,7 +179,12 @@ export struct SmartScanPage {
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
-        .padding({ top: this.topInsetVp, bottom: this.bottomInsetVp })
+        .padding({
+          top: this.topInsetVp,
+          bottom: this.bottomInsetVp,
+          left: this.leftInsetVp,
+          right: this.rightInsetVp
+        })
         .backgroundColor($r('app.color.surface_page'))
       }
     }

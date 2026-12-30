@@ -9,6 +9,10 @@ export default class EntryAbility extends UIAbility {
   private mainWindow: window.Window | null = null;
   private sysTopPx: number = 0;
   private cutoutTopPx: number = 0;
+  private sysLeftPx: number = 0;
+  private cutoutLeftPx: number = 0;
+  private sysRightPx: number = 0;
+  private cutoutRightPx: number = 0;
 
   onCreate(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     try {
@@ -45,6 +49,12 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  private syncInsets(uiContext: UIContext): void {
+    AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, this.toVp(uiContext, Math.max(this.sysTopPx, this.cutoutTopPx)));
+    AppStorage.setOrCreate(StorageKey.LEFT_INSET_VP, this.toVp(uiContext, Math.max(this.sysLeftPx, this.cutoutLeftPx)));
+    AppStorage.setOrCreate(StorageKey.RIGHT_INSET_VP, this.toVp(uiContext, Math.max(this.sysRightPx, this.cutoutRightPx)));
+  }
+
   private configureImmersiveWindow(windowStage: window.WindowStage): void {
     try {
       const mainWindow: window.Window = windowStage.getMainWindowSync();
@@ -61,20 +71,24 @@ export default class EntryAbility extends UIAbility {
 
       this.sysTopPx = sysArea.topRect.height;
       this.cutoutTopPx = cutoutArea.topRect.height;
-      AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, this.toVp(uiContext, Math.max(this.sysTopPx, this.cutoutTopPx)));
+      this.sysLeftPx = sysArea.leftRect.width;
+      this.cutoutLeftPx = cutoutArea.leftRect.width;
+      this.sysRightPx = sysArea.rightRect.width;
+      this.cutoutRightPx = cutoutArea.rightRect.width;
+      this.syncInsets(uiContext);
       AppStorage.setOrCreate(StorageKey.BOTTOM_INSET_VP, this.toVp(uiContext, navArea.bottomRect.height));
-      AppStorage.setOrCreate(StorageKey.LEFT_INSET_VP, this.toVp(uiContext, cutoutArea.leftRect.width));
-      AppStorage.setOrCreate(StorageKey.RIGHT_INSET_VP, this.toVp(uiContext, cutoutArea.rightRect.width));
 
       mainWindow.on('avoidAreaChange', (data: window.AvoidAreaOptions) => {
         if (data.type === window.AvoidAreaType.TYPE_SYSTEM) {
           this.sysTopPx = data.area.topRect.height;
-          AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, this.toVp(uiContext, Math.max(this.sysTopPx, this.cutoutTopPx)));
+          this.sysLeftPx = data.area.leftRect.width;
+          this.sysRightPx = data.area.rightRect.width;
+          this.syncInsets(uiContext);
         } else if (data.type === window.AvoidAreaType.TYPE_CUTOUT) {
           this.cutoutTopPx = data.area.topRect.height;
-          AppStorage.setOrCreate(StorageKey.TOP_INSET_VP, this.toVp(uiContext, Math.max(this.sysTopPx, this.cutoutTopPx)));
-          AppStorage.setOrCreate(StorageKey.LEFT_INSET_VP, this.toVp(uiContext, data.area.leftRect.width));
-          AppStorage.setOrCreate(StorageKey.RIGHT_INSET_VP, this.toVp(uiContext, data.area.rightRect.width));
+          this.cutoutLeftPx = data.area.leftRect.width;
+          this.cutoutRightPx = data.area.rightRect.width;
+          this.syncInsets(uiContext);
         } else if (data.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
           AppStorage.setOrCreate(StorageKey.BOTTOM_INSET_VP, this.toVp(uiContext, data.area.bottomRect.height));
         }
@@ -82,8 +96,10 @@ export default class EntryAbility extends UIAbility {
 
       const props: window.WindowProperties = mainWindow.getWindowProperties();
       AppStorage.setOrCreate(StorageKey.WINDOW_WIDTH_VP, this.toVp(uiContext, props.windowRect.width));
+      AppStorage.setOrCreate(StorageKey.WINDOW_HEIGHT_VP, this.toVp(uiContext, props.windowRect.height));
       mainWindow.on('windowSizeChange', (size: window.Size) => {
         AppStorage.setOrCreate(StorageKey.WINDOW_WIDTH_VP, this.toVp(uiContext, size.width));
+        AppStorage.setOrCreate(StorageKey.WINDOW_HEIGHT_VP, this.toVp(uiContext, size.height));
       });
     } catch (err) {
       Logger.warn('EntryAbility', `configureImmersiveWindow failed: ${JSON.stringify(err)}`);

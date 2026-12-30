@@ -18,6 +18,8 @@ export struct OcrResultPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
   @Prop routeParam: OcrResultRouteParam = { docId: '', pageId: '', imagePath: '' };
 
   @State recognizedText: string = '';
@@ -286,6 +288,8 @@ export struct OcrResultPage {
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.ink_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
 
           Button('重新识别')
@@ -294,13 +298,19 @@ export struct OcrResultPage {
             .fontColor($r('app.color.brand_primary'))
             .backgroundColor($r('app.color.brand_primary_soft'))
             .borderRadius(20)
+            .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.runOcr();
             })
         }
         .width('100%')
-        .padding({ left: 8, right: 14, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .padding({
+          left: Math.max(8, this.leftInsetVp + 8),
+          right: Math.max(14, this.rightInsetVp + 14),
+          top: Math.max(10, this.topInsetVp + 6),
+          bottom: 10
+        })
         .backgroundColor($r('app.color.surface_card'))
         .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
 
@@ -353,6 +363,7 @@ export struct OcrResultPage {
                   .fontColor(Color.White)
                   .backgroundColor($r('app.color.brand_primary'))
                   .borderRadius(20)
+                  .flexShrink(0)
                   .clickEffect(AppMotion.CLICK_BTN)
                   .onClick(() => {
                     this.applySuggestedTitle();
@@ -365,10 +376,19 @@ export struct OcrResultPage {
             }
 
             // Stats bar
-            Row({ space: 16 }) {
-              Text(`字符 ${this.stats.nonSpaceCharCount}`).fontSize(12).fontColor($r('app.color.ink_secondary'))
-              Text(`段落 ${this.stats.lineCount}`).fontSize(12).fontColor($r('app.color.ink_secondary'))
-              Text(`汉字 ${this.stats.cjkCount}`).fontSize(12).fontColor($r('app.color.ink_secondary'))
+            Row({ space: 10 }) {
+              Text(`字符 ${this.stats.nonSpaceCharCount}`)
+                .fontSize(12)
+                .fontColor($r('app.color.ink_secondary'))
+                .maxLines(1)
+              Text(`段落 ${this.stats.lineCount}`)
+                .fontSize(12)
+                .fontColor($r('app.color.ink_secondary'))
+                .maxLines(1)
+              Text(`汉字 ${this.stats.cjkCount}`)
+                .fontSize(12)
+                .fontColor($r('app.color.ink_secondary'))
+                .maxLines(1)
               Blank()
               Text('智能排版')
                 .fontSize(12)
@@ -378,6 +398,7 @@ export struct OcrResultPage {
                 .constraintSize({ minHeight: 40 })
                 .textAlign(TextAlign.Center)
                 .borderRadius(12)
+                .flexShrink(0)
                 .clickEffect(AppMotion.CLICK_CHIP)
                 .onClick(() => {
                   this.applyText(OcrFormatter.cleanAndFormat(this.recognizedText));
@@ -410,69 +431,92 @@ export struct OcrResultPage {
           }
           .layoutWeight(1)
           .width('100%')
-          .padding(16)
+          .constraintSize({ maxWidth: 840 })
+          .padding({
+            left: Math.max(16, this.leftInsetVp + 16),
+            right: Math.max(16, this.rightInsetVp + 16),
+            top: 14,
+            bottom: 14
+          })
         }
 
-        // Bottom actions
-        Row({ space: 10 }) {
-          Button('复制全文')
-            .layoutWeight(1)
-            .height(44)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
-            .backgroundColor($r('app.color.brand_primary'))
-            .borderRadius(22)
-            .clickEffect(AppMotion.CLICK_BTN)
-            .onClick(() => {
-              this.copyText(this.recognizedText, '已复制全部文字');
-            })
+        // Bottom actions（按权重等比分配，兼容 320vp 窄屏、大字号与平板宽屏）
+        Row() {
+          Row({ space: 8 }) {
+            Button('复制全文')
+              .layoutWeight(14)
+              .height(44)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .backgroundColor($r('app.color.brand_primary'))
+              .borderRadius(22)
+              .padding({ left: 8, right: 8 })
+              .clickEffect(AppMotion.CLICK_BTN)
+              .onClick(() => {
+                this.copyText(this.recognizedText, '已复制全部文字');
+              })
 
-          Button('保存文本')
-            .height(44)
-            .fontSize(14)
-            .fontColor($r('app.color.ink_primary'))
-            .backgroundColor($r('app.color.surface_card'))
-            .borderRadius(22)
-            .padding({ left: 16, right: 16 })
-            .border({ width: 0.6, color: $r('app.color.border_subtle') })
-            .clickEffect(AppMotion.CLICK_BTN)
-            .onClick(() => {
-              this.saveToDoc();
-            })
+            Button('保存')
+              .layoutWeight(9)
+              .height(44)
+              .fontSize(13)
+              .fontColor($r('app.color.ink_primary'))
+              .backgroundColor($r('app.color.surface_card'))
+              .borderRadius(22)
+              .padding({ left: 8, right: 8 })
+              .border({ width: 0.6, color: $r('app.color.border_subtle') })
+              .accessibilityText('保存文本到文档')
+              .clickEffect(AppMotion.CLICK_BTN)
+              .onClick(() => {
+                this.saveToDoc();
+              })
 
-          Button('TXT')
-            .height(44)
-            .fontSize(14)
-            .fontColor($r('app.color.ink_primary'))
-            .backgroundColor($r('app.color.surface_card'))
-            .borderRadius(22)
-            .padding({ left: 14, right: 14 })
-            .border({ width: 0.6, color: $r('app.color.border_subtle') })
-            .clickEffect(AppMotion.CLICK_BTN)
-            .onClick(() => {
-              this.exportTxtFile();
-            })
+            Button('TXT')
+              .layoutWeight(8)
+              .height(44)
+              .fontSize(13)
+              .fontColor($r('app.color.ink_primary'))
+              .backgroundColor($r('app.color.surface_card'))
+              .borderRadius(22)
+              .padding({ left: 6, right: 6 })
+              .border({ width: 0.6, color: $r('app.color.border_subtle') })
+              .accessibilityText('导出TXT文件')
+              .clickEffect(AppMotion.CLICK_BTN)
+              .onClick(() => {
+                this.exportTxtFile();
+              })
 
-          Button('分享')
-            .height(44)
-            .fontSize(14)
-            .fontColor($r('app.color.brand_accent'))
-            .backgroundColor($r('app.color.brand_accent_soft'))
-            .borderRadius(22)
-            .padding({ left: 14, right: 14 })
-            .clickEffect(AppMotion.CLICK_BTN)
-            .onClick(() => {
-              this.shareText();
-            })
+            Button('分享')
+              .layoutWeight(9)
+              .height(44)
+              .fontSize(13)
+              .fontColor($r('app.color.brand_accent'))
+              .backgroundColor($r('app.color.brand_accent_soft'))
+              .borderRadius(22)
+              .padding({ left: 8, right: 8 })
+              .clickEffect(AppMotion.CLICK_BTN)
+              .onClick(() => {
+                this.shareText();
+              })
+          }
+          .width('100%')
+          .constraintSize({ maxWidth: 840 })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 10, bottom: Math.max(12, this.bottomInsetVp + 8) })
+        .justifyContent(FlexAlign.Center)
+        .padding({
+          left: Math.max(14, this.leftInsetVp + 14),
+          right: Math.max(14, this.rightInsetVp + 14),
+          top: 10,
+          bottom: Math.max(12, this.bottomInsetVp + 8)
+        })
         .backgroundColor($r('app.color.surface_elevated'))
         .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
       }
       .width('100%')
       .height('100%')
+      .alignItems(HorizontalAlign.Center)
       .backgroundColor($r('app.color.surface_page'))
     }
     .hideTitleBar(true)

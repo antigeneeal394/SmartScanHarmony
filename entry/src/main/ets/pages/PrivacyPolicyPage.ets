@@ -65,6 +65,7 @@ export struct PrivacyPolicyPage {
         }
         .layoutWeight(1)
         .width('100%')
+        .align(Alignment.Top)
         .scrollBar(BarState.Auto)
         .backgroundColor($r('app.color.surface_page'))
       }

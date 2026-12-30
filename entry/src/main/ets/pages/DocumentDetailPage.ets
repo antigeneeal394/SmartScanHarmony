@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { RouteName, StorageKey } from '../common/Constants';
+import { AppConstants, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
 import { UiFeedback } from '../common/UiFeedback';
@@ -81,6 +81,9 @@ export struct DocumentDetailPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
+  @StorageProp(StorageKey.WINDOW_HEIGHT_VP) windowHeightVp: number = 844;
   @StorageProp(StorageKey.DOCS_VERSION) @Watch('reloadDoc') docsVersion: number = 0;
 
   @Prop routeParam: DocumentDetailRouteParam = { docId: '' };
@@ -718,6 +721,8 @@ export struct DocumentDetailPage {
           Text($r('app.string.share_compress_label'))
             .fontSize(12)
             .fontColor($r('app.color.ink_tertiary'))
+            .maxLines(1)
+            .flexShrink(0)
           this.compressChip($r('app.string.share_compress_high'), PdfCompressionLevel.HIGH)
           this.compressChip($r('app.string.share_compress_standard'), PdfCompressionLevel.STANDARD)
           this.compressChip($r('app.string.share_compress_compact'), PdfCompressionLevel.COMPACT)
@@ -771,10 +776,13 @@ export struct DocumentDetailPage {
   @Builder
   private formatChip(label: Resource, fmt: number) {
     Text(label)
-      .fontSize(13)
+      .fontSize(12)
       .fontWeight(this.shareFormat === fmt ? FontWeight.Bold : FontWeight.Normal)
       .fontColor(this.shareFormat === fmt ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
       .textAlign(TextAlign.Center)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .padding({ left: 6, right: 6 })
       .layoutWeight(1)
       .constraintSize({ minHeight: 40 })
       .borderRadius(20)
@@ -802,6 +810,9 @@ export struct DocumentDetailPage {
       .fontWeight(this.pdfCompression === level ? FontWeight.Bold : FontWeight.Normal)
       .fontColor(this.pdfCompression === level ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
       .textAlign(TextAlign.Center)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .padding({ left: 6, right: 6 })
       .layoutWeight(1)
       .constraintSize({ minHeight: 40 })
       .borderRadius(20)
@@ -847,6 +858,8 @@ export struct DocumentDetailPage {
               Text(`第 ${this.currentPageIndex + 1} / ${this.doc.pages.length} 页 · ${this.getCurrentFilterLabel()}`)
                 .fontSize(11)
                 .fontColor($r('app.color.ink_tertiary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }
           .layoutWeight(1)
@@ -870,13 +883,19 @@ export struct DocumentDetailPage {
             .fontColor(Color.White)
             .backgroundColor($r('app.color.badge_pdf'))
             .borderRadius(20)
+            .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.exportPdf();
             })
         }
         .width('100%')
-        .padding({ left: 6, right: 14, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .padding({
+          left: Math.max(6, this.leftInsetVp + 6),
+          right: Math.max(14, this.rightInsetVp + 14),
+          top: Math.max(10, this.topInsetVp + 6),
+          bottom: 10
+        })
         .backgroundColor($r('app.color.surface_card'))
         .border({ width: { bottom: 0.5 }, color: $r('app.color.border_subtle') })
         .bindSheet($$this.showRenameSheet, this.renameSheetBuilder(), {
@@ -897,7 +916,7 @@ export struct DocumentDetailPage {
                   .sourceSize({ width: 1200, height: 1600 })
                   .interpolation(ImageInterpolation.Medium)
                   .draggable(false)
-                  .padding(14)
+                  .padding(this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 6 : 14)
               }
               .width('100%')
               .height('100%')
@@ -913,10 +932,11 @@ export struct DocumentDetailPage {
           })
           .layoutWeight(1)
           .width('100%')
+          .padding({ left: this.leftInsetVp, right: this.rightInsetVp })
           .backgroundColor($r('app.color.surface_page'))
 
-          // 碰一碰引导提示（点击打开分享面板）
-          if (this.knockSupported) {
+          // 碰一碰引导提示（矮横屏隐藏引导条以保留文档预览空间，碰一碰仍保持监听并可在分享面板查看）
+          if (this.knockSupported && this.windowHeightVp >= AppConstants.COMPACT_HEIGHT_VP) {
             Row() {
               Row({ space: 6 }) {
                 SymbolGlyph($r('sys.symbol.phone'))
@@ -925,6 +945,8 @@ export struct DocumentDetailPage {
                 Text($r('app.string.knock_hint_chip'))
                   .fontSize(12)
                   .fontColor($r('app.color.brand_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
               .padding({ left: 14, right: 14, top: 8, bottom: 8 })
               .constraintSize({ minHeight: 40 })
@@ -938,7 +960,7 @@ export struct DocumentDetailPage {
             }
             .width('100%')
             .justifyContent(FlexAlign.Center)
-            .padding({ bottom: 8 })
+            .padding({ left: Math.max(12, this.leftInsetVp + 12), right: Math.max(12, this.rightInsetVp + 12), bottom: 8 })
             .backgroundColor($r('app.color.surface_page'))
           }
 
@@ -949,8 +971,8 @@ export struct DocumentDetailPage {
                 ForEach(this.doc.pages, (page: ScanPage, idx: number) => {
                   Stack({ alignContent: Alignment.BottomEnd }) {
                     Image(this.getImageUri(page))
-                      .width(46)
-                      .height(60)
+                      .width(this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 36 : 46)
+                      .height(this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 46 : 60)
                       .borderRadius(6)
                       .objectFit(ImageFit.Cover)
                       .sourceSize({ width: 92, height: 120 })
@@ -984,8 +1006,8 @@ export struct DocumentDetailPage {
                     .fontSize(20)
                     .fontColor([$r('app.color.brand_primary')])
                 }
-                .width(46)
-                .height(60)
+                .width(this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 36 : 46)
+                .height(this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 46 : 60)
                 .borderRadius(7)
                 .justifyContent(FlexAlign.Center)
                 .backgroundColor($r('app.color.brand_primary_soft'))
@@ -1001,16 +1023,16 @@ export struct DocumentDetailPage {
             .layoutWeight(1)
 
             if (this.doc.pages.length > 1) {
-              Column({ space: 6 }) {
+              Column({ space: this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 2 : 6 }) {
                 Row() {
                   SymbolGlyph($r('sys.symbol.chevron_left'))
                     .fontSize(14)
                     .fontColor([this.currentPageIndex > 0 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary')])
                 }
                 .width(36)
-                .height(36)
+                .height(this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 24 : 36)
                 .justifyContent(FlexAlign.Center)
-                .responseRegion({ x: -2, y: -2, width: 40, height: 40 })
+                .responseRegion({ x: -2, y: -4, width: 40, height: 40 })
                 .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('前移一页')
                 .onClick(() => {
@@ -1023,9 +1045,9 @@ export struct DocumentDetailPage {
                     .fontColor([this.currentPageIndex < this.doc.pages.length - 1 ? $r('app.color.ink_primary') : $r('app.color.ink_tertiary')])
                 }
                 .width(36)
-                .height(36)
+                .height(this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 24 : 36)
                 .justifyContent(FlexAlign.Center)
-                .responseRegion({ x: -2, y: -2, width: 40, height: 40 })
+                .responseRegion({ x: -2, y: -4, width: 40, height: 40 })
                 .clickEffect(AppMotion.CLICK_BTN)
                 .accessibilityText('后移一页')
                 .onClick(() => {
@@ -1035,31 +1057,46 @@ export struct DocumentDetailPage {
             }
           }
           .width('100%')
-          .padding({ left: 14, right: 12, top: 8, bottom: 8 })
+          .padding({
+            left: Math.max(14, this.leftInsetVp + 14),
+            right: Math.max(12, this.rightInsetVp + 12),
+            top: this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 4 : 8,
+            bottom: this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 4 : 8
+          })
           .backgroundColor($r('app.color.surface_card'))
           .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
         }
 
-        // Bottom action toolbar：5 个零冗余核心操作（绑定分享面板）
+        // Bottom action toolbar：5 个零冗余核心操作（平板居中限幅，绑定分享面板）
         Row() {
-          this.barBtn($r('sys.symbol.ai_edit'), $r('app.string.action_crop_filter'), $r('app.color.ink_primary'), () => {
-            this.openRecrop();
-          })
-          this.barBtn($r('sys.symbol.square_and_pencil'), $r('app.string.action_annotate'), $r('app.color.ink_primary'), () => {
-            this.openAnnotate();
-          })
-          this.barBtn($r('sys.symbol.doc_plaintext'), $r('app.string.action_ocr'), $r('app.color.ink_primary'), () => {
-            this.openOcr();
-          })
-          this.barBtn($r('sys.symbol.share'), $r('app.string.share_action'), $r('app.color.brand_primary'), () => {
-            this.openShareSheet();
-          })
-          this.barBtn($r('sys.symbol.trash'), $r('app.string.action_delete_page'), $r('app.color.danger'), () => {
-            this.confirmDeleteCurrentPage();
-          })
+          Row() {
+            this.barBtn($r('sys.symbol.ai_edit'), $r('app.string.action_crop_filter'), $r('app.color.ink_primary'), () => {
+              this.openRecrop();
+            })
+            this.barBtn($r('sys.symbol.square_and_pencil'), $r('app.string.action_annotate'), $r('app.color.ink_primary'), () => {
+              this.openAnnotate();
+            })
+            this.barBtn($r('sys.symbol.doc_plaintext'), $r('app.string.action_ocr'), $r('app.color.ink_primary'), () => {
+              this.openOcr();
+            })
+            this.barBtn($r('sys.symbol.share'), $r('app.string.share_action'), $r('app.color.brand_primary'), () => {
+              this.openShareSheet();
+            })
+            this.barBtn($r('sys.symbol.trash'), $r('app.string.action_delete_page'), $r('app.color.danger'), () => {
+              this.confirmDeleteCurrentPage();
+            })
+          }
+          .width('100%')
+          .constraintSize({ maxWidth: 680 })
         }
         .width('100%')
-        .padding({ top: 6, bottom: Math.max(10, this.bottomInsetVp + 6) })
+        .justifyContent(FlexAlign.Center)
+        .padding({
+          left: this.leftInsetVp,
+          right: this.rightInsetVp,
+          top: 6,
+          bottom: Math.max(10, this.bottomInsetVp + 6)
+        })
         .backgroundColor($r('app.color.surface_elevated'))
         .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
         .bindSheet($$this.showShareSheet, this.shareSheetBuilder(), {
@@ -1097,11 +1134,13 @@ export struct DocumentDetailPage {
       Text(label)
         .fontSize(11)
         .fontColor($r('app.color.ink_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .layoutWeight(1)
     .constraintSize({ minHeight: 48 })
     .justifyContent(FlexAlign.Center)
-    .padding({ top: 4, bottom: 4 })
+    .padding({ left: 2, right: 2, top: 4, bottom: 4 })
     .clickEffect(AppMotion.CLICK_BTN)
     .accessibilityText(label)
     .onClick(() => {

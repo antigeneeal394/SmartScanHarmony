@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { RouteName, StorageKey } from '../common/Constants';
+import { AppConstants, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
 import { UiFeedback } from '../common/UiFeedback';
@@ -35,15 +35,21 @@ import { PrivacyAgreementDialog } from '../components/PrivacyAgreementDialog';
 @Component
 struct Index {
   @Provide('pageStack') pageStack: NavPathStack = new NavPathStack();
+  @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
   @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
   @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
+  @StorageProp(StorageKey.WINDOW_WIDTH_VP) windowWidthVp: number = 390;
   @State currentTab: number = 0;
   @State ready: boolean = false;
   @State showQuickScanSheet: boolean = false;
   @State privacyPending: boolean = false;
   private tabsController: TabsController = new TabsController();
   private isPickingGallery: boolean = false;
+
+  private isLargeScreen(): boolean {
+    return this.windowWidthVp >= AppConstants.LARGE_BREAKPOINT_VP;
+  }
 
   private privacyDialog: CustomDialogController = new CustomDialogController({
     builder: PrivacyAgreementDialog({
@@ -285,21 +291,76 @@ struct Index {
   }
 
   /**
-   * 严格遵循《HarmonyOS 底部页签栏规范》：仅承载 3 个同级一级导航页签（文档 / 工具箱 / 设置），
-   * 对称均分不混入伪动作页签；扫描主操作以标准右下角悬浮按钮（FAB）承载。
+   * 严格遵循《HarmonyOS 多端适配指南 — 导航栏》：
+   * - sm/md 断点（< 840vp 手机/折叠屏）：底部 3 页签栏，宽屏居中限幅 560vp；
+   * - lg 断点（>= 840vp 平板/宽横屏）：自动切换为左侧 84vp 侧边导航栏，释放宝贵纵向空间。
+   * - Tabs 始终保持同一组件树节点不重建，旋转屏幕或展开折叠屏时零状态丢失。
    */
   @Builder
   private bottomNavBar() {
     Row() {
-      this.tabItem(0, $r('sys.symbol.folder_fill'), $r('app.string.tab_docs'))
-      this.tabItem(1, $r('sys.symbol.square_fill_grid_2x2'), $r('app.string.tab_tools'))
-      this.tabItem(2, $r('sys.symbol.gearshape'), $r('app.string.tab_settings'))
+      Row() {
+        this.tabItem(0, $r('sys.symbol.folder_fill'), $r('app.string.tab_docs'))
+        this.tabItem(1, $r('sys.symbol.square_fill_grid_2x2'), $r('app.string.tab_tools'))
+        this.tabItem(2, $r('sys.symbol.gearshape'), $r('app.string.tab_settings'))
+      }
+      .width('100%')
+      .height('100%')
+      .constraintSize({ maxWidth: 560 })
     }
     .width('100%')
     .height(58 + this.bottomInsetVp)
     .padding({ bottom: this.bottomInsetVp })
+    .justifyContent(FlexAlign.Center)
     .backgroundColor($r('app.color.surface_elevated'))
     .border({ width: { top: 0.5 }, color: $r('app.color.border_subtle') })
+  }
+
+  @Builder
+  private sideNavRail() {
+    Column({ space: 12 }) {
+      this.railTabItem(0, $r('sys.symbol.folder_fill'), $r('app.string.tab_docs'))
+      this.railTabItem(1, $r('sys.symbol.square_fill_grid_2x2'), $r('app.string.tab_tools'))
+      this.railTabItem(2, $r('sys.symbol.gearshape'), $r('app.string.tab_settings'))
+    }
+    .width(84)
+    .height('100%')
+    .padding({
+      top: Math.max(20, this.topInsetVp + 14),
+      bottom: Math.max(16, this.bottomInsetVp + 10),
+      left: 8,
+      right: 8
+    })
+    .justifyContent(FlexAlign.Start)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor($r('app.color.surface_elevated'))
+    .border({ width: { right: 0.5 }, color: $r('app.color.border_subtle') })
+    .position({ x: 0, y: 0 })
+  }
+
+  @Builder
+  private railTabItem(index: number, icon: Resource, label: Resource) {
+    Column({ space: 4 }) {
+      SymbolGlyph(icon)
+        .fontSize(22)
+        .fontColor([this.currentTab === index ? $r('app.color.brand_primary') : $r('app.color.ink_secondary')])
+      Text(label)
+        .fontSize(11)
+        .fontWeight(this.currentTab === index ? FontWeight.Bold : FontWeight.Regular)
+        .fontColor(this.currentTab === index ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .height(60)
+    .borderRadius(14)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(this.currentTab === index ? $r('app.color.brand_primary_soft') : Color.Transparent)
+    .clickEffect(AppMotion.CLICK_BTN)
+    .accessibilityText(label)
+    .onClick(() => {
+      this.switchTab(index);
+    })
   }
 
   @Builder
@@ -314,6 +375,8 @@ struct Index {
         .fontSize(11)
         .fontWeight(this.currentTab === index ? FontWeight.Bold : FontWeight.Regular)
         .fontColor(this.currentTab === index ? $r('app.color.brand_primary') : $r('app.color.ink_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .layoutWeight(1)
     .height('100%')
@@ -370,7 +433,10 @@ struct Index {
             })
             .width('100%')
             .height('100%')
-            .padding({ bottom: 58 + this.bottomInsetVp })
+            .padding({
+              left: this.isLargeScreen() ? 84 : 0,
+              bottom: this.isLargeScreen() ? 0 : (58 + this.bottomInsetVp)
+            })
 
             // 文档首页专属悬浮扫描 FAB（工具箱自带顶部扫描主卡、设置页保持静谧无干扰）
             if (this.currentTab === 0) {
@@ -389,7 +455,10 @@ struct Index {
               .justifyContent(FlexAlign.Center)
               .backgroundColor($r('app.color.brand_primary'))
               .shadow({ radius: 14, color: $r('app.color.scan_fab_shadow'), offsetX: 0, offsetY: 6 })
-              .margin({ right: 18, bottom: 72 + this.bottomInsetVp })
+              .margin({
+                right: 18,
+                bottom: this.isLargeScreen() ? Math.max(24, this.bottomInsetVp + 16) : (72 + this.bottomInsetVp)
+              })
               .clickEffect(AppMotion.CLICK_FAB)
               .accessibilityText('新建扫描')
               .transition(AppMotion.panelTransition())
@@ -398,7 +467,11 @@ struct Index {
               })
             }
 
-            this.bottomNavBar()
+            if (this.isLargeScreen()) {
+              this.sideNavRail()
+            } else {
+              this.bottomNavBar()
+            }
           }
           .layoutWeight(1)
           .width('100%')

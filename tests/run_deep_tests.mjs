@@ -715,6 +715,68 @@ function runLayer2StaticAudit() {
     const backupExt = (modJson.module.extensionAbilities || []).find((e) => e.type === 'backup');
     assert.ok(backupExt && backupExt.exported === false, 'EntryBackupAbility must have exported: false');
   });
+
+  check('Multi-screen responsive adaptation (6 viewport/inset keys, all NavDestinations landscape-safe, breakpoints)', () => {
+    const abilitySrc = fs.readFileSync(path.join(ETS_ROOT, 'entryability/EntryAbility.ets'), 'utf8');
+    for (const key of [
+      'StorageKey.TOP_INSET_VP',
+      'StorageKey.BOTTOM_INSET_VP',
+      'StorageKey.LEFT_INSET_VP',
+      'StorageKey.RIGHT_INSET_VP',
+      'StorageKey.WINDOW_WIDTH_VP',
+      'StorageKey.WINDOW_HEIGHT_VP'
+    ]) {
+      assert.ok(abilitySrc.includes(key), `EntryAbility.ets must sync ${key}`);
+    }
+
+    // Every pushed NavDestination page must respect horizontal cutout safe areas
+    const pushedPages = [
+      'SmartScanPage.ets',
+      'CropEnhancePage.ets',
+      'DocumentDetailPage.ets',
+      'OcrResultPage.ets',
+      'IdCardScanPage.ets',
+      'PdfPreviewPage.ets',
+      'PrivacyPolicyPage.ets',
+      'PageAnnotatePage.ets',
+      'BookSplitPage.ets'
+    ];
+    for (const page of pushedPages) {
+      const src = fs.readFileSync(path.join(ETS_ROOT, 'pages', page), 'utf8');
+      assert.ok(src.includes('StorageKey.LEFT_INSET_VP'), `${page} missing LEFT_INSET_VP landscape safe-area handling`);
+      assert.ok(src.includes('StorageKey.RIGHT_INSET_VP'), `${page} missing RIGHT_INSET_VP landscape safe-area handling`);
+    }
+
+    // Tablet Side Navigation Rail without remounting Tabs
+    const indexSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/Index.ets'), 'utf8');
+    assert.ok(indexSrc.includes('sideNavRail') && indexSrc.includes('LARGE_BREAKPOINT_VP'), 'Index.ets missing tablet side rail');
+    assert.equal((indexSrc.match(/Tabs\(/g) || []).length, 1, 'Index.ets must keep a single Tabs node across breakpoints');
+
+    // Dynamic height adaptation for dialogs/sheets/editors/previews
+    for (const rel of [
+      'components/PrivacyAgreementDialog.ets',
+      'pages/ToolboxPage.ets',
+      'pages/PdfPreviewPage.ets',
+      'pages/PageAnnotatePage.ets',
+      'pages/CropEnhancePage.ets',
+      'pages/DocumentDetailPage.ets'
+    ]) {
+      const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+      assert.ok(src.includes('StorageKey.WINDOW_HEIGHT_VP'), `${rel} missing WINDOW_HEIGHT_VP compact-height adaptation`);
+    }
+
+    // Centered Scroll containers must specify Alignment.Top on wide tablets
+    for (const rel of ['pages/ToolboxPage.ets', 'pages/SettingsPage.ets', 'pages/IdCardScanPage.ets', 'pages/PrivacyPolicyPage.ets']) {
+      const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+      assert.ok(src.includes('.align(Alignment.Top)'), `${rel} Scroll must set .align(Alignment.Top) for tablet centering`);
+    }
+
+    // Adaptive ID card side-by-side layout & dynamic loupe sizing
+    const idSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/IdCardScanPage.ets'), 'utf8');
+    assert.ok(idSrc.includes('WIDE_BREAKPOINT_VP'), 'IdCardScanPage.ets missing wide-screen side-by-side card layout');
+    const loupeSrc = fs.readFileSync(path.join(ETS_ROOT, 'components/CropOverlayView.ets'), 'utf8');
+    assert.ok(loupeSrc.includes('Math.min(this.canvasW, this.canvasH)'), 'CropOverlayView.ets missing canvas-scaled loupe sizing');
+  });
 }
 
 // ============================================================================

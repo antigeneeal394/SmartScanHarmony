@@ -1,3 +1,4 @@
+import { AppConstants, StorageKey } from '../common/Constants';
 import { AppMotion } from '../common/Motion';
 import { PrivacyPolicyContent } from './PrivacyPolicyContent';
 
@@ -12,12 +13,13 @@ import { PrivacyPolicyContent } from './PrivacyPolicyContent';
 @CustomDialog
 export struct PrivacyAgreementDialog {
   controller?: CustomDialogController;
+  @StorageProp(StorageKey.WINDOW_HEIGHT_VP) windowHeightVp: number = 844;
   onAgree: () => void = () => {};
   onDisagree: () => void = () => {};
   @State showFullText: boolean = false;
 
   build() {
-    Column({ space: 14 }) {
+    Column({ space: this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 10 : 14 }) {
       Text($r('app.string.privacy_dialog_title'))
         .fontSize(18)
         .fontWeight(FontWeight.Bold)
@@ -63,7 +65,7 @@ export struct PrivacyAgreementDialog {
         .alignItems(HorizontalAlign.Start)
         .width('100%')
       }
-      .constraintSize({ maxHeight: 380 })
+      .constraintSize({ maxHeight: Math.max(120, Math.min(380, Math.round(this.windowHeightVp * 0.45))) })
       .scrollBar(BarState.Auto)
       .width('100%')
 
@@ -92,8 +94,8 @@ export struct PrivacyAgreementDialog {
       .width('100%')
     }
     .width('90%')
-    .constraintSize({ maxWidth: 440 })
-    .padding(24)
+    .constraintSize({ maxWidth: 440, maxHeight: '90%' })
+    .padding(this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 16 : 24)
     .backgroundColor($r('app.color.surface_page'))
     .borderRadius(24)
   }

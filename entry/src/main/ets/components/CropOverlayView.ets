@@ -231,8 +231,9 @@ export struct CropOverlayView {
     const box: number[] = this.getImageBox();
     const handleCanvasX: number = box[0] + normPt.x * box[2];
 
-    const loupeR: number = 46;
-    const margin: number = 16;
+    const minDim: number = Math.min(this.canvasW, this.canvasH);
+    const loupeR: number = Math.max(30, Math.min(52, Math.round(minDim * 0.14)));
+    const margin: number = Math.max(10, Math.min(16, Math.round(minDim * 0.04)));
     // Automatically place loupe on the opposite top side so user's finger never covers it.
     const placeRight: boolean = handleCanvasX < this.canvasW * 0.5;
     const cx: number = placeRight ? (this.canvasW - loupeR - margin) : (loupeR + margin);

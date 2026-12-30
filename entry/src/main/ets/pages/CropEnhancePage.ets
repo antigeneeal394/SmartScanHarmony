@@ -1,5 +1,5 @@
 import { image } from '@kit.ImageKit';
-import { FolderId, RouteName, StorageKey } from '../common/Constants';
+import { AppConstants, FolderId, RouteName, StorageKey } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { AppMotion } from '../common/Motion';
 import { UiFeedback } from '../common/UiFeedback';
@@ -57,6 +57,9 @@ export struct CropEnhancePage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.LEFT_INSET_VP) leftInsetVp: number = 0;
+  @StorageProp(StorageKey.RIGHT_INSET_VP) rightInsetVp: number = 0;
+  @StorageProp(StorageKey.WINDOW_HEIGHT_VP) windowHeightVp: number = 844;
   @Prop routeParam: CropEnhanceRouteParam = {
     imagePaths: [],
     targetDocId: '',
@@ -785,32 +788,34 @@ export struct CropEnhancePage {
     NavDestination() {
       Column() {
         // Top dark editor bar
-        Row() {
+        Row({ space: 8 }) {
           Text('取消')
             .fontSize(15)
             .fontColor($r('app.color.on_dark_primary'))
             .height(40)
             .padding({ left: 6, right: 10 })
+            .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.handleBack();
             })
-
-          Blank()
 
           Column({ space: 2 }) {
             Text(this.stepMode === 0 ? 'AI 透视裁剪矫正' : 'AI 调色与增强')
               .fontSize(16)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.on_dark_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
             if (this.draftCount > 1) {
               Text(`第 ${this.currentIndex + 1} / ${this.draftCount} 页`)
                 .fontSize(11)
                 .fontColor($r('app.color.on_dark_tertiary'))
+                .maxLines(1)
             }
           }
-
-          Blank()
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Center)
 
           if (this.stepMode === 0) {
             Button('下一步')
@@ -820,6 +825,7 @@ export struct CropEnhancePage {
               .fontColor($r('app.color.on_dark_primary'))
               .backgroundColor($r('app.color.brand_primary'))
               .borderRadius(20)
+              .flexShrink(0)
               .clickEffect(AppMotion.CLICK_BTN)
               .onClick(() => {
                 this.enterFilterStep();
@@ -832,6 +838,7 @@ export struct CropEnhancePage {
               .fontColor($r('app.color.on_dark_primary'))
               .backgroundColor($r('app.color.brand_primary'))
               .borderRadius(20)
+              .flexShrink(0)
               .clickEffect(AppMotion.CLICK_BTN)
               .onClick(() => {
                 this.saveAndFinish();
@@ -839,7 +846,12 @@ export struct CropEnhancePage {
           }
         }
         .width('100%')
-        .padding({ left: 12, right: 12, top: Math.max(10, this.topInsetVp + 6), bottom: 10 })
+        .padding({
+          left: Math.max(12, this.leftInsetVp + 10),
+          right: Math.max(12, this.rightInsetVp + 10),
+          top: Math.max(10, this.topInsetVp + 6),
+          bottom: 10
+        })
         .backgroundColor($r('app.color.editor_bar'))
 
         // Main preview / crop stage
@@ -896,6 +908,8 @@ export struct CropEnhancePage {
                 Text(this.activeDetectHint)
                   .fontSize(12)
                   .fontColor($r('app.color.on_dark_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
               .padding({ left: 10, right: 10, top: 6, bottom: 6 })
               .borderRadius(16)
@@ -903,7 +917,7 @@ export struct CropEnhancePage {
             }
             .width('100%')
             .justifyContent(FlexAlign.Center)
-            .padding({ top: 10 })
+            .padding({ top: 10, left: 14, right: 14 })
             .position({ x: 0, y: 0 })
             .hitTestBehavior(HitTestMode.None)
           }
@@ -919,6 +933,7 @@ export struct CropEnhancePage {
                 Text(this.comparingOriginal ? '正在查看原图' : '按住对比原图')
                   .fontSize(12)
                   .fontColor($r('app.color.on_dark_primary'))
+                  .maxLines(1)
               }
               .constraintSize({ minHeight: 40 })
               .padding({ left: 12, right: 12 })
@@ -955,11 +970,13 @@ export struct CropEnhancePage {
           }
         }
         .layoutWeight(1)
+        .constraintSize({ minHeight: 140 })
         .width('100%')
+        .padding({ left: this.leftInsetVp, right: this.rightInsetVp })
         .backgroundColor($r('app.color.editor_bg'))
 
-        // Bottom controls
-        Column({ space: 8 }) {
+        // Bottom controls（兼容矮横屏与平板宽屏居中限幅）
+        Column({ space: this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 4 : 8 }) {
           // Multi-page switcher bar
           if (this.draftCount > 1) {
             Row({ space: 16 }) {
@@ -1010,10 +1027,11 @@ export struct CropEnhancePage {
               })
             }
             .width('100%')
-            .padding({ top: 6, bottom: 8 })
+            .constraintSize({ maxWidth: 680 })
+            .padding({ top: 4, bottom: 6 })
           } else {
             if (this.showTunePanel) {
-              Column({ space: 8 }) {
+              Column({ space: this.windowHeightVp < AppConstants.COMPACT_HEIGHT_VP ? 4 : 8 }) {
                 // 6 维精简参数切换栏：亮度 / 对比 / 色温(去黄) / 饱和 / 锐度 / 倾角拉直
                 Scroll() {
                   Row({ space: 8 }) {
@@ -1042,7 +1060,9 @@ export struct CropEnhancePage {
                     .fontSize(12)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('app.color.on_dark_secondary'))
-                    .width(72)
+                    .constraintSize({ minWidth: 68 })
+                    .maxLines(1)
+                    .flexShrink(0)
 
                   if (this.activeTuneTab === TUNE_TAB_SHARPNESS) {
                     Slider({ value: this.activeSharpness, min: 0, max: 100, step: 2 })
@@ -1100,6 +1120,7 @@ export struct CropEnhancePage {
                     .padding({ left: 10, right: 8, top: 8, bottom: 8 })
                     .constraintSize({ minHeight: 40 })
                     .textAlign(TextAlign.Center)
+                    .flexShrink(0)
                     .clickEffect(AppMotion.CLICK_BTN)
                     .onClick(() => {
                       this.applyTuneToState(createDefaultTune());
@@ -1107,10 +1128,12 @@ export struct CropEnhancePage {
                     })
                 }
                 .width('100%')
+                .constraintSize({ maxWidth: 720 })
                 .padding({ left: 16, right: 12 })
               }
               .width('100%')
-              .padding({ top: 6 })
+              .alignItems(HorizontalAlign.Center)
+              .padding({ top: 4 })
               .transition(AppMotion.panelTransition())
             }
 
@@ -1151,11 +1174,17 @@ export struct CropEnhancePage {
               }
             }
             .width('100%')
-            .padding({ bottom: 8 })
+            .constraintSize({ maxWidth: 680 })
+            .padding({ bottom: 6 })
           }
         }
         .width('100%')
-        .padding({ bottom: Math.max(12, this.bottomInsetVp + 6) })
+        .alignItems(HorizontalAlign.Center)
+        .padding({
+          left: this.leftInsetVp,
+          right: this.rightInsetVp,
+          bottom: Math.max(10, this.bottomInsetVp + 6)
+        })
         .backgroundColor($r('app.color.editor_bar'))
       }
       .width('100%')
@@ -1175,11 +1204,13 @@ export struct CropEnhancePage {
       Text(label)
         .fontSize(12)
         .fontColor(active ? $r('app.color.editor_accent') : $r('app.color.on_dark_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .layoutWeight(1)
     .constraintSize({ minHeight: 48 })
     .justifyContent(FlexAlign.Center)
-    .padding({ top: 6, bottom: 6 })
+    .padding({ left: 2, right: 2, top: 6, bottom: 6 })
     .clickEffect(AppMotion.CLICK_BTN)
     .accessibilityText(label)
     .onClick(() => {

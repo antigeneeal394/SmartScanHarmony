@@ -1,4 +1,4 @@
-import { RouteName, StorageKey } from '../common/Constants';
+import { AppConstants, RouteName, StorageKey } from '../common/Constants';
 import {
   BookSplitRouteParam,
   CropEnhanceRouteParam,
@@ -20,18 +20,37 @@ import { UiFeedback } from '../common/UiFeedback';
  * 效率工具箱（精简去重版）：
  * - 顶部主卡片：AI 智能文档扫描（移除底部重复的"极速连续扫描"入口）；
  * - 扫描与识别：相册导入矫正 / OCR 文字提取 / 证件 1:1 合成 / 拍表格转 Excel；
- * - 文档处理：书页对开拆分（双页拍一变二） / 多文档合并；
- * - 全页图标统一为 HarmonyOS SymbolGlyph，采用自适应双列布局，兼容大字体与折叠屏。
+ * - 文档处理：试卷去手写 / 白板矫正 / 书页对开拆分 / 多文档合并；
+ * - 全页图标统一为 HarmonyOS SymbolGlyph，采用 1/2/4 列自适应布局，兼容小屏、大字体、折叠屏与平板。
  */
 @Component
 export struct ToolboxPage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageProp(StorageKey.TOP_INSET_VP) topInsetVp: number = 0;
   @StorageProp(StorageKey.BOTTOM_INSET_VP) bottomInsetVp: number = 0;
+  @StorageProp(StorageKey.WINDOW_WIDTH_VP) windowWidthVp: number = 390;
+  @StorageProp(StorageKey.WINDOW_HEIGHT_VP) windowHeightVp: number = 844;
   @State showMergeSheet: boolean = false;
   @State allDocs: ScanDocument[] = [];
   @State selectedMergeIds: string[] = [];
   private isPicking: boolean = false;
+
+  private getEffectiveWidthVp(): number {
+    return this.windowWidthVp >= AppConstants.LARGE_BREAKPOINT_VP
+      ? this.windowWidthVp - 84
+      : this.windowWidthVp;
+  }
+
+  private getToolCols(): number {
+    const w: number = this.getEffectiveWidthVp();
+    if (w >= 760) {
+      return 4;
+    }
+    if (w < AppConstants.COMPACT_WIDTH_VP) {
+      return 1;
+    }
+    return 2;
+  }
 
   private openAiScan(mode: ScanLaunchMode): void {
     const param: SmartScanRouteParam = { mode: mode, targetDocId: '' };
@@ -263,7 +282,7 @@ export struct ToolboxPage {
           }
         }, (doc: ScanDocument) => doc.id)
       }
-      .height(260)
+      .constraintSize({ maxHeight: Math.max(130, Math.min(300, Math.round(this.windowHeightVp * 0.35))) })
       .width('100%')
 
       Button(`合并生成新文档（已选 ${this.selectedMergeIds.length} 份）`)
@@ -285,6 +304,172 @@ export struct ToolboxPage {
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 12, bottom: Math.max(20, this.bottomInsetVp + 16) })
+  }
+
+  @Builder
+  private scanSectionCards() {
+    if (this.getToolCols() === 4) {
+      Row({ space: 12 }) {
+        this.toolCard($r('sys.symbol.picture'), $r('app.color.brand_accent'), '图片转扫描件',
+          '相册批量导入，离线 AI 矫正、自动拉直与去黄调色', $r('app.color.tint_blue'), '离线', () => {
+            this.importAndCrop();
+          })
+        this.toolCard($r('sys.symbol.doc_plaintext'), $r('app.color.brand_primary'), 'OCR 文字提取',
+          '端侧离线识别中英日韩文字，自动提取电话与日期', $r('app.color.tint_green'), '端侧AI', () => {
+            this.importForOcr();
+          })
+        this.toolCard($r('sys.symbol.person_crop_circle_fill'), $r('app.color.badge_id'), '证件 1:1 合成',
+          '身份证正反面拼排 A4，支持防盗斜纹水印保护', $r('app.color.tint_purple'), '常用', () => {
+            this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
+          })
+        this.toolCard($r('sys.symbol.grid'), $r('app.color.badge_sheet'), '拍表格转 Excel',
+          '识别纸质表格行列结构并直接导出表格文件', $r('app.color.tint_orange'), '系统Kit', () => {
+            this.openAiScan(ScanLaunchMode.SHEET);
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+    } else if (this.getToolCols() === 1) {
+      Column({ space: 10 }) {
+        Row() {
+          this.toolCard($r('sys.symbol.picture'), $r('app.color.brand_accent'), '图片转扫描件',
+            '相册批量导入，离线 AI 矫正、自动拉直与去黄调色', $r('app.color.tint_blue'), '离线', () => {
+              this.importAndCrop();
+            })
+        }.width('100%')
+        Row() {
+          this.toolCard($r('sys.symbol.doc_plaintext'), $r('app.color.brand_primary'), 'OCR 文字提取',
+            '端侧离线识别中英日韩文字，自动提取电话与日期', $r('app.color.tint_green'), '端侧AI', () => {
+              this.importForOcr();
+            })
+        }.width('100%')
+        Row() {
+          this.toolCard($r('sys.symbol.person_crop_circle_fill'), $r('app.color.badge_id'), '证件 1:1 合成',
+            '身份证正反面拼排 A4，支持防盗斜纹水印保护', $r('app.color.tint_purple'), '常用', () => {
+              this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
+            })
+        }.width('100%')
+        Row() {
+          this.toolCard($r('sys.symbol.grid'), $r('app.color.badge_sheet'), '拍表格转 Excel',
+            '识别纸质表格行列结构并直接导出表格文件', $r('app.color.tint_orange'), '系统Kit', () => {
+              this.openAiScan(ScanLaunchMode.SHEET);
+            })
+        }.width('100%')
+      }
+      .width('100%')
+    } else {
+      Column({ space: 12 }) {
+        Row({ space: 12 }) {
+          this.toolCard($r('sys.symbol.picture'), $r('app.color.brand_accent'), '图片转扫描件',
+            '相册批量导入，离线 AI 矫正、自动拉直与去黄调色', $r('app.color.tint_blue'), '离线', () => {
+              this.importAndCrop();
+            })
+          this.toolCard($r('sys.symbol.doc_plaintext'), $r('app.color.brand_primary'), 'OCR 文字提取',
+            '端侧离线识别中英日韩文字，自动提取电话与日期', $r('app.color.tint_green'), '端侧AI', () => {
+              this.importForOcr();
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+
+        Row({ space: 12 }) {
+          this.toolCard($r('sys.symbol.person_crop_circle_fill'), $r('app.color.badge_id'), '证件 1:1 合成',
+            '身份证正反面拼排 A4，支持防盗斜纹水印保护', $r('app.color.tint_purple'), '常用', () => {
+              this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
+            })
+          this.toolCard($r('sys.symbol.grid'), $r('app.color.badge_sheet'), '拍表格转 Excel',
+            '识别纸质表格行列结构并直接导出表格文件', $r('app.color.tint_orange'), '系统Kit', () => {
+              this.openAiScan(ScanLaunchMode.SHEET);
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  private processSectionCards() {
+    if (this.getToolCols() === 4) {
+      Row({ space: 12 }) {
+        this.toolCard($r('sys.symbol.ai_edit'), $r('app.color.brand_accent'), '试卷去手写',
+          '离线擦除蓝红手写与铅笔迹，一键还原干净试卷', $r('app.color.tint_blue'), '热门', () => {
+            this.importAndCrop(ScanFilterType.REMOVE_HANDWRITING, '试卷去手写');
+          })
+        this.toolCard($r('sys.symbol.rectangle_split_3x1'), $r('app.color.badge_sheet'), '白板/PPT 矫正',
+          '去除投影与白板反光，强化彩笔字迹与图表色彩', $r('app.color.tint_orange'), '离线', () => {
+            this.importAndCrop(ScanFilterType.WHITEBOARD, '白板PPT');
+          })
+        this.toolCard($r('sys.symbol.rectangle_split_2x1'), $r('app.color.brand_primary'), '书页对开拆分',
+          '拍摊开书页自动找中缝，柱面展平并去书脊阴影', $r('app.color.tint_green'), '书籍', () => {
+            this.importForBookSplit();
+          })
+        this.toolCard($r('sys.symbol.plus_square_on_square'), $r('app.color.badge_pdf'), '多文档合并',
+          '将多份已扫描文档按勾选顺序拼接为一份新文档', $r('app.color.tint_red'), '合并', () => {
+            this.openMergePicker();
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+    } else if (this.getToolCols() === 1) {
+      Column({ space: 10 }) {
+        Row() {
+          this.toolCard($r('sys.symbol.ai_edit'), $r('app.color.brand_accent'), '试卷去手写',
+            '离线擦除蓝红手写与铅笔迹，一键还原干净试卷', $r('app.color.tint_blue'), '热门', () => {
+              this.importAndCrop(ScanFilterType.REMOVE_HANDWRITING, '试卷去手写');
+            })
+        }.width('100%')
+        Row() {
+          this.toolCard($r('sys.symbol.rectangle_split_3x1'), $r('app.color.badge_sheet'), '白板/PPT 矫正',
+            '去除投影与白板反光，强化彩笔字迹与图表色彩', $r('app.color.tint_orange'), '离线', () => {
+              this.importAndCrop(ScanFilterType.WHITEBOARD, '白板PPT');
+            })
+        }.width('100%')
+        Row() {
+          this.toolCard($r('sys.symbol.rectangle_split_2x1'), $r('app.color.brand_primary'), '书页对开拆分',
+            '拍摊开书页自动找中缝，柱面展平并去书脊阴影', $r('app.color.tint_green'), '书籍', () => {
+              this.importForBookSplit();
+            })
+        }.width('100%')
+        Row() {
+          this.toolCard($r('sys.symbol.plus_square_on_square'), $r('app.color.badge_pdf'), '多文档合并',
+            '将多份已扫描文档按勾选顺序拼接为一份新文档', $r('app.color.tint_red'), '合并', () => {
+              this.openMergePicker();
+            })
+        }.width('100%')
+      }
+      .width('100%')
+    } else {
+      Column({ space: 12 }) {
+        Row({ space: 12 }) {
+          this.toolCard($r('sys.symbol.ai_edit'), $r('app.color.brand_accent'), '试卷去手写',
+            '离线擦除蓝红手写与铅笔迹，一键还原干净试卷', $r('app.color.tint_blue'), '热门', () => {
+              this.importAndCrop(ScanFilterType.REMOVE_HANDWRITING, '试卷去手写');
+            })
+          this.toolCard($r('sys.symbol.rectangle_split_3x1'), $r('app.color.badge_sheet'), '白板/PPT 矫正',
+            '去除投影与白板反光，强化彩笔字迹与图表色彩', $r('app.color.tint_orange'), '离线', () => {
+              this.importAndCrop(ScanFilterType.WHITEBOARD, '白板PPT');
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+
+        Row({ space: 12 }) {
+          this.toolCard($r('sys.symbol.rectangle_split_2x1'), $r('app.color.brand_primary'), '书页对开拆分',
+            '拍摊开书页自动找中缝，柱面展平并去书脊阴影', $r('app.color.tint_green'), '书籍', () => {
+              this.importForBookSplit();
+            })
+          this.toolCard($r('sys.symbol.plus_square_on_square'), $r('app.color.badge_pdf'), '多文档合并',
+            '将多份已扫描文档按勾选顺序拼接为一份新文档', $r('app.color.tint_red'), '合并', () => {
+              this.openMergePicker();
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+      }
+      .width('100%')
+    }
   }
 
   build() {
@@ -314,6 +499,8 @@ export struct ToolboxPage {
               .fontSize(12)
               .fontColor($r('app.color.on_dark_secondary'))
               .lineHeight(18)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
@@ -325,6 +512,7 @@ export struct ToolboxPage {
             .fontColor($r('app.color.brand_primary'))
             .backgroundColor(Color.White)
             .borderRadius(20)
+            .flexShrink(0)
             .clickEffect(AppMotion.CLICK_BTN)
             .onClick(() => {
               this.openAiScan(ScanLaunchMode.DOCUMENT);
@@ -338,138 +526,35 @@ export struct ToolboxPage {
           colors: [['#0A9E7D', 0.0], ['#0F766E', 0.6], ['#1D4ED8', 1.0]]
         })
 
-        // 扫描与识别（扁平视图层级，适配大字体与平板宽屏）
+        // 扫描与识别（1/2/4 列自适应，兼顾小屏、大字体与平板宽屏）
         Text('扫描与识别')
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
           .width('100%')
 
-        Row({ space: 12 }) {
-          this.toolCard(
-            $r('sys.symbol.picture'),
-            $r('app.color.brand_accent'),
-            '图片转扫描件',
-            '相册批量导入，离线 AI 矫正、自动拉直与去黄调色',
-            $r('app.color.tint_blue'),
-            '离线',
-            () => {
-              this.importAndCrop();
-            }
-          )
-          this.toolCard(
-            $r('sys.symbol.doc_plaintext'),
-            $r('app.color.brand_primary'),
-            'OCR 文字提取',
-            '端侧离线识别中英日韩文字，自动提取电话与日期',
-            $r('app.color.tint_green'),
-            '端侧AI',
-            () => {
-              this.importForOcr();
-            }
-          )
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
+        this.scanSectionCards()
 
-        Row({ space: 12 }) {
-          this.toolCard(
-            $r('sys.symbol.person_crop_circle_fill'),
-            $r('app.color.badge_id'),
-            '证件 1:1 合成',
-            '身份证正反面拼排 A4，支持防盗斜纹水印保护',
-            $r('app.color.tint_purple'),
-            '常用',
-            () => {
-              this.pageStack.pushPathByName(RouteName.ID_CARD_SCAN, null);
-            }
-          )
-          this.toolCard(
-            $r('sys.symbol.grid'),
-            $r('app.color.badge_sheet'),
-            '拍表格转 Excel',
-            '识别纸质表格行列结构并直接导出表格文件',
-            $r('app.color.tint_orange'),
-            '系统Kit',
-            () => {
-              this.openAiScan(ScanLaunchMode.SHEET);
-            }
-          )
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
-
-        // 文档处理（无重复入口，扁平视图层级）
+        // 文档处理（1/2/4 列自适应）
         Text('文档处理')
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
           .width('100%')
 
-        Row({ space: 12 }) {
-          this.toolCard(
-            $r('sys.symbol.ai_edit'),
-            $r('app.color.brand_accent'),
-            '试卷去手写',
-            '离线擦除蓝红手写与铅笔迹，一键还原干净试卷',
-            $r('app.color.tint_blue'),
-            '热门',
-            () => {
-              this.importAndCrop(ScanFilterType.REMOVE_HANDWRITING, '试卷去手写');
-            }
-          )
-          this.toolCard(
-            $r('sys.symbol.rectangle_split_3x1'),
-            $r('app.color.badge_sheet'),
-            '白板/PPT 矫正',
-            '去除投影与白板反光，强化彩笔字迹与图表色彩',
-            $r('app.color.tint_orange'),
-            '离线',
-            () => {
-              this.importAndCrop(ScanFilterType.WHITEBOARD, '白板PPT');
-            }
-          )
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
-
-        Row({ space: 12 }) {
-          this.toolCard(
-            $r('sys.symbol.rectangle_split_2x1'),
-            $r('app.color.brand_primary'),
-            '书页对开拆分',
-            '拍摊开书页自动找中缝，柱面展平并去书脊阴影',
-            $r('app.color.tint_green'),
-            '书籍',
-            () => {
-              this.importForBookSplit();
-            }
-          )
-          this.toolCard(
-            $r('sys.symbol.plus_square_on_square'),
-            $r('app.color.badge_pdf'),
-            '多文档合并',
-            '将多份已扫描文档按勾选顺序拼接为一份新文档',
-            $r('app.color.tint_red'),
-            '合并',
-            () => {
-              this.openMergePicker();
-            }
-          )
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
+        this.processSectionCards()
       }
       .width('100%')
-      .constraintSize({ maxWidth: 840 })
+      .constraintSize({ maxWidth: 960 })
       .padding({ left: 16, right: 16, bottom: 28 })
     }
     .width('100%')
     .height('100%')
+    .align(Alignment.Top)
     .scrollBar(BarState.Off)
     .backgroundColor($r('app.color.surface_page'))
     .bindSheet($$this.showMergeSheet, this.mergeSheetBuilder(), {
-      detents: [SheetSize.MEDIUM],
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
       dragBar: true,
       backgroundColor: $r('app.color.surface_page')
     })

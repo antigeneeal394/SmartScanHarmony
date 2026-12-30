@@ -147,11 +147,17 @@ export struct DocumentsHomePage {
   }
 
   private getGridColumns(): string {
-    if (this.windowWidthVp >= 840) {
+    if (this.windowWidthVp >= 1100) {
+      return '1fr 1fr 1fr 1fr 1fr';
+    }
+    if (this.windowWidthVp >= AppConstants.LARGE_BREAKPOINT_VP) {
       return '1fr 1fr 1fr 1fr';
     }
     if (this.windowWidthVp >= AppConstants.WIDE_BREAKPOINT_VP) {
       return '1fr 1fr 1fr';
+    }
+    if (this.windowWidthVp < 320) {
+      return '1fr';
     }
     return '1fr 1fr';
   }
@@ -479,19 +485,22 @@ export struct DocumentsHomePage {
   build() {
     Column() {
       // Header bar
-      Row() {
+      Row({ space: 8 }) {
         Column({ space: 2 }) {
           Text('智扫扫描')
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.ink_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(`共 ${this.totalDocCount} 份文档 · ${this.totalPageCount} 页`)
             .fontSize(12)
             .fontColor($r('app.color.ink_tertiary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
-
-        Blank()
+        .layoutWeight(1)
 
         Row({ space: 8 }) {
           // 图标按钮热区 ≥ 40vp，统一采用 HarmonyOS SymbolGlyph 并提供无障碍朗读文本
@@ -634,6 +643,7 @@ export struct DocumentsHomePage {
             }
           })
         }
+        .align(Alignment.Top)
         .layoutWeight(1)
         .width('100%')
       } else if (this.layoutMode === ViewLayoutMode.GRID) {
@@ -688,6 +698,7 @@ export struct DocumentsHomePage {
             }
           }, (item: DocumentCardItem) => `${item.id}_${item.updatedAt}_${item.isStarred}_${item.pageCount}`)
         }
+        .lanes(this.windowWidthVp >= 720 ? 2 : 1, 12)
         .cachedCount(6)
         .layoutWeight(1)
         .width('100%')

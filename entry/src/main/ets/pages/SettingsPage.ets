@@ -179,7 +179,10 @@ export struct SettingsPage {
       Text(valueText)
         .fontSize(13)
         .fontColor($r('app.color.brand_primary'))
-        .margin({ right: 6 })
+        .margin({ left: 8, right: 6 })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: '42%' })
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(16)
         .fontColor([$r('app.color.ink_tertiary')])
@@ -485,6 +488,7 @@ export struct SettingsPage {
     }
     .width('100%')
     .height('100%')
+    .align(Alignment.Top)
     .scrollBar(BarState.Off)
     .backgroundColor($r('app.color.surface_page'))
     .bindSheet($$this.showWatermarkSheet, this.watermarkSheetBuilder(), {

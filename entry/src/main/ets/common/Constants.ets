@@ -4,6 +4,7 @@ export class StorageKey {
   public static readonly LEFT_INSET_VP: string = 'leftInsetVp';
   public static readonly RIGHT_INSET_VP: string = 'rightInsetVp';
   public static readonly WINDOW_WIDTH_VP: string = 'windowWidthVp';
+  public static readonly WINDOW_HEIGHT_VP: string = 'windowHeightVp';
   public static readonly DOCS_VERSION: string = 'docsVersion';
   public static readonly SETTINGS_VERSION: string = 'settingsVersion';
 }
@@ -56,7 +57,10 @@ export class AppConstants {
   public static readonly LETTER_HEIGHT_PT: number = 792.0;
   public static readonly SCANS_DIR: string = 'scans';
   public static readonly EXPORTS_DIR: string = 'exports';
+  public static readonly COMPACT_WIDTH_VP: number = 340;
   public static readonly WIDE_BREAKPOINT_VP: number = 600;
+  public static readonly LARGE_BREAKPOINT_VP: number = 840;
+  public static readonly COMPACT_HEIGHT_VP: number = 500;
   public static readonly MAX_BATCH_IMPORT: number = 12;
   public static readonly MAX_SAVED_SIGNATURES: number = 5;
 }
