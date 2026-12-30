@@ -70,7 +70,7 @@ export struct PrivacyPolicyContent {
 
       this.sectionHeading('一、我们如何收集与处理您的信息')
       Text() {
-        Span('本应用由个人开发者（')
+        Span('「智能扫描王」（以下简称“本应用”）由个人开发者（')
         Span(AppConstants.DEVELOPER_NAME).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
         Span('）开发和运营。仅在您主动操作相应功能时，于本机端侧处理以下信息：')
       }
