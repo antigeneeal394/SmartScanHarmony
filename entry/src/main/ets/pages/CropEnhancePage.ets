@@ -16,10 +16,11 @@ import {
   createDefaultTune,
   defaultScanTitle,
   generateId,
+  getFilterLabel,
   isDefaultTune
 } from '../model/ScanModels';
-import { RgbaImage } from '../core/ImageProcessor';
-import { EdgeDetector } from '../core/EdgeDetector';
+import { DocumentIntelligence, RgbaImage } from '../core/ImageProcessor';
+import { EdgeDetector, QuadDetectionResult } from '../core/EdgeDetector';
 import { DocumentRepository } from '../service/DocumentRepository';
 import { ImageIOService } from '../service/ImageIOService';
 import { CropOverlayView } from '../components/CropOverlayView';
@@ -33,6 +34,8 @@ interface DraftPageItem {
   tune: ImageTuneParams;
   naturalWidth: number;
   naturalHeight: number;
+  detectHint: string;
+  detectHighConfidence: boolean;
 }
 
 const TUNE_TAB_BRIGHTNESS: number = 0;
@@ -44,9 +47,9 @@ const TUNE_TAB_ANGLE: number = 5;
 
 /**
  * Interactive offline AI document editor (CamScanner-parity):
- * - Step 0: 3-stage offline AI edge detection + 4-side line-intersection refinement,
- *           8-handle crop overlay with real-time 2.5x corner magnifier loupe & convexity guard
- * - Step 1: 8 offline modes (incl. Remove Handwriting & Whiteboard/PPT), one-tap offline AI Optimize,
+ * - Step 0: 4-stage multi-hypothesis offline AI edge detection (Oklab + oriented Hough + sub-pixel snap),
+ *           8-handle crop overlay with real-time 2.5x corner magnifier loupe & magnetic edge snap
+ * - Step 1: 8 offline modes (incl. Remove Handwriting & Whiteboard/PPT), offline AI Scene Intelligence,
  *           6-axis color & straighten tuning, and press-and-hold original comparison.
  */
 @Component
@@ -99,6 +102,8 @@ export struct CropEnhancePage {
   @State comparingOriginal: boolean = false;
   @State activeImgW: number = 1000;
   @State activeImgH: number = 1400;
+  @State activeDetectHint: string = '';
+  @State activeDetectHighConfidence: boolean = false;
   @State loupePixelW: number = 0;
   @State loupePixelH: number = 0;
   @State previewPixelMap: image.PixelMap | null = null;
@@ -230,7 +235,9 @@ export struct CropEnhancePage {
               filter: p.filter,
               tune: cloneTune(p.tune),
               naturalWidth: p.width > 0 ? p.width : 1000,
-              naturalHeight: p.height > 0 ? p.height : 1400
+              naturalHeight: p.height > 0 ? p.height : 1400,
+              detectHint: '',
+              detectHighConfidence: false
             });
             break;
           }
@@ -245,7 +252,9 @@ export struct CropEnhancePage {
           filter: startFilter,
           tune: createDefaultTune(),
           naturalWidth: 1000,
-          naturalHeight: 1400
+          naturalHeight: 1400,
+          detectHint: '',
+          detectHighConfidence: false
         });
       }
     }
@@ -262,6 +271,19 @@ export struct CropEnhancePage {
     this.syncActiveFromDraft(0);
   }
 
+  private formatDetectHint(res: QuadDetectionResult): string {
+    if (res.method === 'full_frame' || res.confidence < 0.25) {
+      return '未检测到明显外框，已铺满全图';
+    }
+    if (res.method === 'hough_lines') {
+      return res.confidence >= 0.50 ? 'AI 直线锁边 · 高精度' : 'AI 直线锁边 · 可微调';
+    }
+    if (res.method === 'lab_region') {
+      return res.confidence >= 0.50 ? 'AI 纸张锁边 · 高精度' : 'AI 纸张锁边 · 可微调';
+    }
+    return 'AI 轮廓锁边 · 可微调';
+  }
+
   private async detectInitialDrafts(): Promise<void> {
     if (this.disposed || this.drafts.length === 0) {
       return;
@@ -269,18 +291,21 @@ export struct CropEnhancePage {
     const autoCrop: boolean = DocumentRepository.getInstance().getSettings().autoCrop &&
       this.routeParam.editingPageId.length === 0;
     this.isBusy = true;
-    this.busyMessage = autoCrop ? '正在离线 AI 检测文档边缘...' : '正在读取图片尺寸...';
+    this.busyMessage = autoCrop ? '正在离线 AI 多假设识别纸张边缘...' : '正在读取图片尺寸...';
     for (let i = 0; i < this.drafts.length; i++) {
       if (this.disposed) {
         return;
       }
       try {
         if (autoCrop) {
-          // 仅解码一次缩略 RGBA，同时拿到尺寸并执行三阶段离线边缘检测与四边直线求交，耗时减半
-          const rgba: RgbaImage = await ImageIOService.decodeToRgba(this.drafts[i].originalPath, 420);
+          // 单次 480px 解码同时提供原图比例、多假设检测与全分辨率亚像素边缘吸附
+          const rgba: RgbaImage = await ImageIOService.decodeToRgba(this.drafts[i].originalPath, 480);
           this.drafts[i].naturalWidth = rgba.width;
           this.drafts[i].naturalHeight = rgba.height;
-          this.drafts[i].corners = await ImageIOService.detectCornersFromRgba(rgba);
+          const res: QuadDetectionResult = await ImageIOService.detectCornersDetailedFromRgba(rgba);
+          this.drafts[i].corners = res.corners;
+          this.drafts[i].detectHint = this.formatDetectHint(res);
+          this.drafts[i].detectHighConfidence = res.confidence >= 0.50;
         } else {
           const dims: number[] = await ImageIOService.getImageDimensions(this.drafts[i].originalPath);
           this.drafts[i].naturalWidth = dims[0];
@@ -304,6 +329,8 @@ export struct CropEnhancePage {
     this.applyTuneToState(item.tune);
     this.activeImgW = item.naturalWidth;
     this.activeImgH = item.naturalHeight;
+    this.activeDetectHint = item.detectHint;
+    this.activeDetectHighConfidence = item.detectHighConfidence;
   }
 
   private commitActiveToDraft(): void {
@@ -329,6 +356,8 @@ export struct CropEnhancePage {
     item.filter = this.activeFilter;
     item.rotation = this.activeRotation;
     item.tune = nextTune;
+    item.detectHint = this.activeDetectHint;
+    item.detectHighConfidence = this.activeDetectHighConfidence;
   }
 
   private scheduleTunePreview(): void {
@@ -359,19 +388,59 @@ export struct CropEnhancePage {
       return;
     }
     this.isBusy = true;
-    this.busyMessage = '离线 AI 重新识别边界...';
+    this.busyMessage = '离线 AI 重新识别文档边缘...';
     try {
-      const detected = await ImageIOService.detectDocumentCorners(this.drafts[this.currentIndex].originalPath);
+      const res: QuadDetectionResult =
+        await ImageIOService.detectDocumentCornersDetailed(this.drafts[this.currentIndex].originalPath);
       if (this.disposed) {
         return;
       }
-      this.activeCorners = cloneCorners(detected);
+      this.activeCorners = cloneCorners(res.corners);
+      this.activeDetectHint = this.formatDetectHint(res);
+      this.activeDetectHighConfidence = res.confidence >= 0.50;
       this.commitActiveToDraft();
-      UiFeedback.showToast(this.getUIContext(), '已自动吸附文档边缘');
+      UiFeedback.showToast(this.getUIContext(), this.activeDetectHint);
     } catch (err) {
       Logger.warn('CropEnhancePage', `autoDetectCurrent failed: ${JSON.stringify(err)}`);
       if (!this.disposed) {
         UiFeedback.showToast(this.getUIContext(), '未能识别边缘，请手动拖拽四角');
+      }
+    } finally {
+      if (!this.disposed) {
+        this.isBusy = false;
+      }
+    }
+  }
+
+  /** 对当前手调裁剪框执行高分辨率亚像素梯度峰值磁吸微调，消除纸张外侧残边。 */
+  private async snapCurrentEdges(): Promise<void> {
+    if (this.drafts.length === 0 || this.disposed || this.isBusy) {
+      return;
+    }
+    if (!EdgeDetector.isConvexQuad(this.activeCorners)) {
+      UiFeedback.showToast(this.getUIContext(), '请先调整四角为凸四边形');
+      return;
+    }
+    this.isBusy = true;
+    this.busyMessage = '正在亚像素磁吸贴合边缘...';
+    try {
+      const src: RgbaImage = await this.ensureCachedPreviewSrc(this.drafts[this.currentIndex].originalPath);
+      if (this.disposed) {
+        return;
+      }
+      const snapped: QuadCorners = await ImageIOService.snapCornersFromRgba(src, this.activeCorners);
+      if (this.disposed) {
+        return;
+      }
+      this.activeCorners = cloneCorners(snapped);
+      this.activeDetectHint = '已完成亚像素边缘磁吸';
+      this.activeDetectHighConfidence = true;
+      this.commitActiveToDraft();
+      UiFeedback.showToast(this.getUIContext(), '已磁吸贴合至纸张边界');
+    } catch (err) {
+      Logger.warn('CropEnhancePage', `snapCurrentEdges failed: ${JSON.stringify(err)}`);
+      if (!this.disposed) {
+        UiFeedback.showToast(this.getUIContext(), '边缘吸附失败，请手动微调');
       }
     } finally {
       if (!this.disposed) {
@@ -402,8 +471,9 @@ export struct CropEnhancePage {
   }
 
   /**
-   * 离线一键 AI 优化：在 TaskPool 中综合分析直方图、色偏与文字行倾角，
-   * 自动完成调亮、去黄白平衡、对比度、饱和度、锐化与文字拉直，并同步回滑块供微调。
+   * 离线一键 AI 场景识别与智能优化：
+   * 在 TaskPool 中自动判断文档场景（手写试卷 / 会议白板 / 阴影不均 / 泛黄纸张 / 标准文档），
+   * 智能切换最佳滤镜并同步校准 6 维光影色彩与文字倾角拉直参数。
    */
   private async runAiAutoEnhance(): Promise<void> {
     if (this.drafts.length === 0 || this.isBusy || this.disposed) {
@@ -412,13 +482,13 @@ export struct CropEnhancePage {
     this.commitActiveToDraft();
     const item = this.drafts[this.currentIndex];
     this.isBusy = true;
-    this.busyMessage = '离线 AI 正在分析光影、色温与倾角...';
+    this.busyMessage = '离线 AI 正在识别场景、光影与倾角...';
     try {
       const src: RgbaImage = await this.ensureCachedPreviewSrc(item.originalPath);
       if (this.disposed) {
         return;
       }
-      const aiTune: ImageTuneParams = await ImageIOService.analyzeAutoEnhanceFromRgba(
+      const intel: DocumentIntelligence = await ImageIOService.analyzeDocumentIntelligenceFromRgba(
         src,
         item.corners,
         item.rotation,
@@ -427,7 +497,15 @@ export struct CropEnhancePage {
       if (this.disposed) {
         return;
       }
-      this.applyTuneToState(aiTune);
+      let switchedFilterLabel: string = '';
+      if (
+        (this.activeFilter === ScanFilterType.ORIGINAL || this.activeFilter === ScanFilterType.ENHANCED) &&
+        intel.recommendedFilter !== this.activeFilter
+      ) {
+        this.activeFilter = intel.recommendedFilter;
+        switchedFilterLabel = `，已切换至「${getFilterLabel(intel.recommendedFilter)}」`;
+      }
+      this.applyTuneToState(intel.tune);
       this.commitActiveToDraft();
       this.getUIContext().animateTo({ curve: AppMotion.snappySpring() }, () => {
         this.showTunePanel = true;
@@ -435,10 +513,13 @@ export struct CropEnhancePage {
       this.isBusy = false;
       await this.refreshFilterPreview();
       if (!this.disposed) {
-        const angleHint: string = Math.abs(aiTune.fineAngle) >= 0.5
-          ? `，拉直 ${aiTune.fineAngle > 0 ? '+' : ''}${aiTune.fineAngle}°`
+        const angleHint: string = Math.abs(intel.tune.fineAngle) >= 0.5
+          ? `，拉直 ${intel.tune.fineAngle > 0 ? '+' : ''}${intel.tune.fineAngle}°`
           : '';
-        UiFeedback.showToast(this.getUIContext(), `离线 AI 已优化光影与色彩${angleHint}`);
+        UiFeedback.showToast(
+          this.getUIContext(),
+          `AI 识别为「${intel.sceneLabel}」${switchedFilterLabel}${angleHint}`
+        );
       }
     } catch (err) {
       Logger.warn('CropEnhancePage', `runAiAutoEnhance failed: ${JSON.stringify(err)}`);
@@ -799,6 +880,34 @@ export struct CropEnhancePage {
               .draggable(false)
           }
 
+          // Step 0 顶部轻量 AI 边缘检测状态提示胶囊（不阻挡拖拽与放大镜）
+          if (this.stepMode === 0 && this.activeDetectHint.length > 0 && !this.isBusy) {
+            Row() {
+              Row({ space: 6 }) {
+                SymbolGlyph(
+                  this.activeDetectHighConfidence ? $r('sys.symbol.checkmark_circle') : $r('sys.symbol.ai_edit')
+                )
+                  .fontSize(13)
+                  .fontColor([
+                    this.activeDetectHighConfidence
+                      ? $r('app.color.editor_accent')
+                      : $r('app.color.on_dark_secondary')
+                  ])
+                Text(this.activeDetectHint)
+                  .fontSize(12)
+                  .fontColor($r('app.color.on_dark_primary'))
+              }
+              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .borderRadius(16)
+              .backgroundColor($r('app.color.editor_busy_bg'))
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .padding({ top: 10 })
+            .position({ x: 0, y: 0 })
+            .hitTestBehavior(HitTestMode.None)
+          }
+
           // 按住对比原图（Step 1 右上角浮标，零内存开销即时切换，自适应折叠屏与大字体）
           if (this.stepMode === 1 && this.previewPixelMap !== null) {
             Row() {
@@ -887,8 +996,13 @@ export struct CropEnhancePage {
               this.toolIconAction($r('sys.symbol.ai_edit'), 'AI 边缘', false, () => {
                 this.autoDetectCurrent();
               })
+              this.toolIconAction($r('sys.symbol.grid'), '磁吸微调', false, () => {
+                this.snapCurrentEdges();
+              })
               this.toolIconAction($r('sys.symbol.square_fill_grid_2x2'), '全图框选', false, () => {
                 this.activeCorners = createDefaultCorners();
+                this.activeDetectHint = '已铺满全图';
+                this.activeDetectHighConfidence = false;
                 this.commitActiveToDraft();
               })
               this.toolIconAction($r('sys.symbol.repeat'), '旋转90°', false, () => {

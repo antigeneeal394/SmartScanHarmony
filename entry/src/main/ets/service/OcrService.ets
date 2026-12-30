@@ -63,7 +63,8 @@ export class OcrService {
         };
       }
 
-      pixelMap = await ImageIOService.decodeToPixelMap(filePath, 1600);
+      // 离线自适应前置增强（最高 2048px，遇到暗光/低对比/阴影自动去阴影并微锐化，提升小字识别率）
+      pixelMap = await ImageIOService.decodeAndPrepareOcrPixelMap(filePath);
       const visionInfo: textRecognition.VisionInfo = {
         pixelMap: pixelMap
       };

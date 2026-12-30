@@ -1641,6 +1641,175 @@ function runLayer4AdversarialFuzz(outRoot) {
       assert.equal(Buffer.compare(Buffer.from(stageB.data), Buffer.from(full.data)), 0, `Mismatch for filter ${filter}`);
     }
   });
+
+  check('EdgeDetector v2 locks onto white paper on low-contrast light-gray desk & two-tone cluttered desk', () => {
+    // Scenario A: White paper (250,250,248) on pale light-gray desk (231,232,236) — tiny ~16/255 contrast!
+    const w = 240;
+    const h = 320;
+    const lowContrast = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const inPaper = x >= 36 && x <= 204 && y >= 48 && y <= 272;
+        lowContrast[i] = inPaper ? 250 : 231;
+        lowContrast[i + 1] = inPaper ? 250 : 232;
+        lowContrast[i + 2] = inPaper ? 248 : 236;
+        lowContrast[i + 3] = 255;
+      }
+    }
+    const detLow = EdgeDetector.detectCornersDetailed(lowContrast, w, h);
+    assert.ok(detLow.confidence >= 0.35, `Expected confident low-contrast lock, got conf=${detLow.confidence}`);
+    assert.ok(Math.abs(detLow.corners.topLeft.x - 36 / (w - 1)) < 0.03, `TL.x off: ${detLow.corners.topLeft.x}`);
+    assert.ok(Math.abs(detLow.corners.bottomRight.x - 204 / (w - 1)) < 0.03, `BR.x off: ${detLow.corners.bottomRight.x}`);
+    assert.ok(Math.abs(detLow.corners.topLeft.y - 48 / (h - 1)) < 0.03, `TL.y off: ${detLow.corners.topLeft.y}`);
+    assert.ok(Math.abs(detLow.corners.bottomRight.y - 272 / (h - 1)) < 0.03, `BR.y off: ${detLow.corners.bottomRight.y}`);
+
+    // Scenario B: Two-tone desk (black leather mat on left half + warm beige wood on right half + bright pen clutter)
+    const twoTone = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const isPaper = x >= 42 && x <= 198 && y >= 50 && y <= 270;
+        if (isPaper) {
+          const isHeader = y >= 74 && y <= 84 && x >= 60 && x <= 180;
+          twoTone[i] = isHeader ? 28 : 246;
+          twoTone[i + 1] = isHeader ? 28 : 246;
+          twoTone[i + 2] = isHeader ? 32 : 244;
+        } else if (x < w * 0.5) {
+          twoTone[i] = 28; twoTone[i + 1] = 30; twoTone[i + 2] = 36;
+        } else {
+          twoTone[i] = 178; twoTone[i + 1] = 142; twoTone[i + 2] = 104;
+        }
+        if (x >= 8 && x <= 22 && y >= 220 && y <= 300) {
+          twoTone[i] = 235; twoTone[i + 1] = 235; twoTone[i + 2] = 240;
+        }
+        twoTone[i + 3] = 255;
+      }
+    }
+    const detTwo = EdgeDetector.detectCornersDetailed(twoTone, w, h);
+    assert.ok(detTwo.confidence >= 0.55, `Expected high confidence on two-tone desk, got ${detTwo.confidence}`);
+    assert.ok(Math.abs(detTwo.corners.topLeft.x - 42 / (w - 1)) < 0.025, `Two-tone TL.x off: ${detTwo.corners.topLeft.x}`);
+    assert.ok(Math.abs(detTwo.corners.bottomRight.x - 198 / (w - 1)) < 0.025, `Two-tone BR.x off: ${detTwo.corners.bottomRight.x}`);
+    assert.ok(Math.abs(detTwo.corners.topLeft.y - 50 / (h - 1)) < 0.025, `Two-tone TL.y off: ${detTwo.corners.topLeft.y}`);
+    assert.ok(Math.abs(detTwo.corners.bottomRight.y - 270 / (h - 1)) < 0.025, `Two-tone BR.y off: ${detTwo.corners.bottomRight.y}`);
+  });
+
+  check('EdgeDetector.snapQuadToImageEdges magnetically tightens perturbed user corners to sub-pixel paper borders', () => {
+    const w = 360;
+    const h = 480;
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const inPaper = x >= 54 && x <= 306 && y >= 72 && y <= 408;
+        buf[i] = inPaper ? 248 : 68;
+        buf[i + 1] = inPaper ? 246 : 52;
+        buf[i + 2] = inPaper ? 242 : 40;
+        buf[i + 3] = 255;
+      }
+    }
+    const approx = {
+      topLeft: { x: 0.135, y: 0.165 },
+      topRight: { x: 0.868, y: 0.138 },
+      bottomRight: { x: 0.838, y: 0.866 },
+      bottomLeft: { x: 0.164, y: 0.838 }
+    };
+    const snapped = EdgeDetector.snapQuadToImageEdges(buf, w, h, approx);
+    assert.ok(Math.abs(snapped.topLeft.x - 54 / (w - 1)) < 0.008, `Snapped TL.x=${snapped.topLeft.x}`);
+    assert.ok(Math.abs(snapped.topLeft.y - 72 / (h - 1)) < 0.008, `Snapped TL.y=${snapped.topLeft.y}`);
+    assert.ok(Math.abs(snapped.bottomRight.x - 306 / (w - 1)) < 0.008, `Snapped BR.x=${snapped.bottomRight.x}`);
+    assert.ok(Math.abs(snapped.bottomRight.y - 408 / (h - 1)) < 0.008, `Snapped BR.y=${snapped.bottomRight.y}`);
+  });
+
+  check('ImageProcessor hybrid deskew detects -6 deg tilted sparse invoice table accurately', () => {
+    const w = 220;
+    const h = 220;
+    const data = new Uint8ClampedArray(w * h * 4);
+    const rad = (-6 * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const ux = x - 110;
+        const uy = y - 110;
+        const rx = ux * c + uy * s;
+        const ry = -ux * s + uy * c;
+        const inTable = Math.abs(rx) <= 75 && Math.abs(ry) <= 60;
+        const onHLine = inTable && (Math.abs(ry + 60) < 1.3 || Math.abs(ry + 20) < 1.3 || Math.abs(ry - 20) < 1.3 || Math.abs(ry - 60) < 1.3);
+        const onVLine = inTable && (Math.abs(rx + 75) < 1.3 || Math.abs(rx) < 1.3 || Math.abs(rx - 75) < 1.3);
+        const v = (onHLine || onVLine) ? 35 : 246;
+        data[i] = v; data[i + 1] = v; data[i + 2] = v; data[i + 3] = 255;
+      }
+    }
+    const corr = ImageProcessor.detectSkewAngle({ data, width: w, height: h });
+    assert.ok(corr >= 4.5 && corr <= 7.5, `Expected +6 deg CW correction for tilted table, got ${corr}`);
+  });
+
+  check('ImageProcessor.analyzeDocumentIntelligence classifies exam, whiteboard, heavy-shadow & OCR preprocess', () => {
+    const w = 180;
+    const h = 240;
+    const exam = makeSolidImage(w, h, 245, 243, 238);
+    for (let y = 24; y < 90; y += 16) {
+      for (let x = 20; x < 155; x++) {
+        const i = (y * w + x) * 4;
+        exam.data[i] = 22; exam.data[i + 1] = 22; exam.data[i + 2] = 24;
+      }
+    }
+    for (let y = 110; y < 180; y += 14) {
+      for (let x = 28; x < 145; x++) {
+        const i = (y * w + x) * 4;
+        exam.data[i] = 26; exam.data[i + 1] = 84; exam.data[i + 2] = 215;
+      }
+    }
+    const examIntel = ImageProcessor.analyzeDocumentIntelligence(exam);
+    assert.equal(examIntel.sceneType, 'handwritten_exam');
+    assert.equal(examIntel.recommendedFilter, ScanFilterType.REMOVE_HANDWRITING);
+
+    const board = makeSolidImage(w, h, 190, 196, 202);
+    for (let y = 40; y < 140; y += 22) {
+      for (let x = 25; x < 155; x++) {
+        const i = (y * w + x) * 4;
+        board.data[i] = 210; board.data[i + 1] = 36; board.data[i + 2] = 44;
+      }
+    }
+    const boardIntel = ImageProcessor.analyzeDocumentIntelligence(board);
+    assert.equal(boardIntel.sceneType, 'whiteboard');
+    assert.equal(boardIntel.recommendedFilter, ScanFilterType.WHITEBOARD);
+
+    const shadowed = makeSolidImage(w, h, 240, 236, 224);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (x + y > (w + h) * 0.55) {
+          shadowed.data[i] = 148; shadowed.data[i + 1] = 142; shadowed.data[i + 2] = 132;
+        }
+      }
+    }
+    const shadowIntel = ImageProcessor.analyzeDocumentIntelligence(shadowed);
+    assert.equal(shadowIntel.sceneType, 'heavy_shadow');
+    assert.equal(shadowIntel.recommendedFilter, ScanFilterType.DE_SHADOW);
+    assert.equal(shadowIntel.needsOcrPreprocess, true);
+    const ocrReady = ImageProcessor.prepareForOcr(shadowed);
+    const cornerIdx = ((h - 10) * w + (w - 10)) * 4;
+    assert.ok(ocrReady.data[cornerIdx] > 215, `prepareForOcr must lift dark shadowed corner, got ${ocrReady.data[cornerIdx]}`);
+  });
+
+  check('OcrFormatter v2 collapses stray CJK spaces, preserves key-value rows & extracts monetary amounts', () => {
+    const raw =
+      '合 同 编 号：SS-2026-0816\n' +
+      '甲方（出租方）：星海商业管理有限公司\n' +
+      '联系电话：138-0013-8000\n' +
+      '月租金为人民币 ¥6,800.00 元，报销总额 1,672.60元，SmartScan Harmony 保持英文空格。';
+    const formatted = OcrFormatter.cleanAndFormat(raw);
+    assert.ok(formatted.includes('合同编号：SS-2026-0816'), `Stray CJK spaces should collapse: ${formatted}`);
+    assert.ok(formatted.includes('SmartScan Harmony'), 'English word spaces must be preserved');
+    assert.ok(formatted.includes('合同编号：SS-2026-0816\n\n甲方（出租方）：'), 'Key-value lines must stay separated');
+    const ent = OcrFormatter.extractEntities(formatted);
+    assert.ok(ent.phones.includes('138-0013-8000'), `Hyphenated phone missing: ${JSON.stringify(ent.phones)}`);
+    assert.ok(ent.amounts.some((a) => a.includes('6,800.00')), `Missing ¥6,800.00 in ${JSON.stringify(ent.amounts)}`);
+    assert.ok(ent.amounts.some((a) => a.includes('1,672.60')), `Missing 1,672.60元 in ${JSON.stringify(ent.amounts)}`);
+  });
 }
 
 // ============================================================================

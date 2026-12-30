@@ -4,18 +4,23 @@ import { taskpool } from '@kit.ArkTS';
 import { AppConstants } from '../common/Constants';
 import { Logger } from '../common/Logger';
 import { ImageTuneParams, QuadCorners, ScanFilterType, createDefaultTune, generateId } from '../model/ScanModels';
-import { RgbaImage } from '../core/ImageProcessor';
+import { QuadDetectionResult } from '../core/EdgeDetector';
+import { DocumentIntelligence, RgbaImage } from '../core/ImageProcessor';
 import { BrushStrokeOp, SignaturePlacement } from '../core/PageAnnotator';
 import { StorageService } from './StorageService';
 import {
   analyzeAutoEnhanceTask,
+  analyzeDocumentIntelligenceTask,
   applyAnnotationsTask,
   applyColorTuneTask,
   composeIdCardTask,
   detectBookGutterTask,
+  detectCornersDetailedTask,
   detectCornersTask,
+  prepareOcrImageTask,
   processScanPipelineTask,
   renderBaseStageTask,
+  snapCornersTask,
   splitBookSpreadTask,
   stitchLongImageTask
 } from './ConcurrentTasks';
@@ -263,18 +268,83 @@ export class ImageIOService {
   }
 
   public static async detectDocumentCorners(filePath: string): Promise<QuadCorners> {
-    const preview: RgbaImage = await ImageIOService.decodeToRgba(filePath, 420);
+    const preview: RgbaImage = await ImageIOService.decodeToRgba(filePath, 480);
     return await ImageIOService.detectCornersFromRgba(preview);
+  }
+
+  /** 多假设离线 AI 边缘检测（返回四角坐标、置信度 0..1 与命中策略），高分辨率支持亚像素边缘吸附。 */
+  public static async detectDocumentCornersDetailed(filePath: string): Promise<QuadDetectionResult> {
+    const preview: RgbaImage = await ImageIOService.decodeToRgba(filePath, 480);
+    return await ImageIOService.detectCornersDetailedFromRgba(preview);
   }
 
   /** 直接对已解码的缩略 RGBA 执行边缘检测，避免同一张图重复磁盘解码。 */
   public static async detectCornersFromRgba(preview: RgbaImage): Promise<QuadCorners> {
     try {
-      const result: Object = await taskpool.execute(detectCornersTask, preview.data, preview.width, preview.height);
+      const task: taskpool.Task = new taskpool.Task(detectCornersTask, preview.data, preview.width, preview.height);
+      task.setTransferList([]);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
       return result as QuadCorners;
     } catch (err) {
       Logger.error('ImageIOService', `detectCornersFromRgba failed: ${JSON.stringify(err)}`);
       throw new Error('文档边缘检测失败');
+    }
+  }
+
+  /** 直接对已解码的 RGBA 执行多假设离线边缘检测与亚像素吸附，返回详细置信度。 */
+  public static async detectCornersDetailedFromRgba(preview: RgbaImage): Promise<QuadDetectionResult> {
+    try {
+      const task: taskpool.Task = new taskpool.Task(
+        detectCornersDetailedTask,
+        preview.data,
+        preview.width,
+        preview.height
+      );
+      task.setTransferList([]);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      return result as QuadDetectionResult;
+    } catch (err) {
+      Logger.error('ImageIOService', `detectCornersDetailedFromRgba failed: ${JSON.stringify(err)}`);
+      throw new Error('文档边缘检测失败');
+    }
+  }
+
+  /** 对用户手动摆放的四角执行全分辨率亚像素梯度峰值磁吸微调。 */
+  public static async snapCornersFromRgba(
+    preview: RgbaImage,
+    approxCorners: QuadCorners
+  ): Promise<QuadCorners> {
+    try {
+      const task: taskpool.Task = new taskpool.Task(
+        snapCornersTask,
+        preview.data,
+        preview.width,
+        preview.height,
+        approxCorners
+      );
+      task.setTransferList([]);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      return result as QuadCorners;
+    } catch (err) {
+      Logger.error('ImageIOService', `snapCornersFromRgba failed: ${JSON.stringify(err)}`);
+      throw new Error('边缘磁吸微调失败');
+    }
+  }
+
+  /**
+   * 离线 OCR 专用解码与自适应前置增强（最高 2048px）：
+   * 检测到暗光/阴影/低对比时在 TaskPool 中自动去阴影与微锐化，再转成 PixelMap 供端侧 OCR 模型识别；
+   * 若增强路径异常，则安全降级回原始高清解码，确保 OCR 永不中断。
+   */
+  public static async decodeAndPrepareOcrPixelMap(filePath: string): Promise<image.PixelMap> {
+    try {
+      const rgba: RgbaImage = await ImageIOService.decodeToRgba(filePath, 2048);
+      const task: taskpool.Task = new taskpool.Task(prepareOcrImageTask, rgba);
+      const prepared: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      return await ImageIOService.rgbaToPixelMap(prepared as RgbaImage);
+    } catch (err) {
+      Logger.warn('ImageIOService', `decodeAndPrepareOcrPixelMap fallback direct decode: ${JSON.stringify(err)}`);
+      return await ImageIOService.decodeToPixelMap(filePath, 2048);
     }
   }
 
@@ -416,6 +486,34 @@ export class ImageIOService {
     } catch (err) {
       Logger.error('ImageIOService', `analyzeAutoEnhanceFromRgba failed: ${JSON.stringify(err)}`);
       throw new Error('离线 AI 图像分析失败');
+    }
+  }
+
+  /**
+   * 离线一键 AI 场景识别与智能优化（手写试卷 / 白板 / 阴影不均 / 泛黄纸张 / 标准文档）：
+   * 返回推荐滤镜、场景标签与标定后的 6 维调色+拉直参数，显式 setTransferList([]) 保护主线程缓存。
+   */
+  public static async analyzeDocumentIntelligenceFromRgba(
+    src: RgbaImage,
+    corners: QuadCorners,
+    rotation: number,
+    activeFilter: ScanFilterType
+  ): Promise<DocumentIntelligence> {
+    try {
+      const task: taskpool.Task = new taskpool.Task(
+        analyzeDocumentIntelligenceTask,
+        src,
+        corners,
+        rotation,
+        activeFilter,
+        640
+      );
+      task.setTransferList([]);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      return result as DocumentIntelligence;
+    } catch (err) {
+      Logger.error('ImageIOService', `analyzeDocumentIntelligenceFromRgba failed: ${JSON.stringify(err)}`);
+      throw new Error('离线 AI 场景识别失败');
     }
   }
 

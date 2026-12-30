@@ -1,6 +1,6 @@
 import { ImageTuneParams, QuadCorners, ScanFilterType } from '../model/ScanModels';
-import { EdgeDetector } from '../core/EdgeDetector';
-import { ImageProcessor, RgbaImage } from '../core/ImageProcessor';
+import { EdgeDetector, QuadDetectionResult } from '../core/EdgeDetector';
+import { DocumentIntelligence, ImageProcessor, RgbaImage } from '../core/ImageProcessor';
 import { IdCardComposer } from '../core/IdCardComposer';
 import { PdfBuildOptions, PdfGenerator, PdfImageInput } from '../core/PdfGenerator';
 import { BrushStrokeOp, PageAnnotator, SignaturePlacement } from '../core/PageAnnotator';
@@ -74,10 +74,73 @@ export function analyzeAutoEnhanceTask(
   return ImageProcessor.analyzeAutoEnhance(filtered);
 }
 
-/** 文档四角边缘检测（三阶段色差 Otsu + 最大连通域 + 凸包四边形拟合）。 */
+/**
+ * 离线一键 AI 场景识别与智能优化：
+ * 1) 在未套滤镜的透视矫正原图上分析真实光照阴影、色偏、笔迹色度与文字倾角，识别场景并推荐最优滤镜；
+ * 2) 在目标滤镜结果上标定 5 维微调滑块，避免叠加过曝，并保留原图测得的精准倾角。
+ */
+@Concurrent
+export function analyzeDocumentIntelligenceTask(
+  src: RgbaImage,
+  corners: QuadCorners,
+  rotation: number,
+  activeFilter: ScanFilterType,
+  maxSide: number
+): DocumentIntelligence {
+  const warped: RgbaImage = ImageProcessor.warpPerspective(src, corners, maxSide);
+  const rotated: RgbaImage = ImageProcessor.rotateRgba(warped, rotation);
+  const rawIntel: DocumentIntelligence = ImageProcessor.analyzeDocumentIntelligence(rotated);
+  const targetFilter: ScanFilterType =
+    (activeFilter === ScanFilterType.ORIGINAL || activeFilter === ScanFilterType.ENHANCED)
+      ? rawIntel.recommendedFilter
+      : activeFilter;
+  const filtered: RgbaImage = ImageProcessor.applyFilter(rotated, targetFilter);
+  const postTune: ImageTuneParams = ImageProcessor.analyzeAutoEnhance(filtered);
+  if (Math.abs(rawIntel.tune.fineAngle) >= 0.5) {
+    postTune.fineAngle = rawIntel.tune.fineAngle;
+  }
+  return {
+    tune: postTune,
+    recommendedFilter: rawIntel.recommendedFilter,
+    sceneType: rawIntel.sceneType,
+    sceneLabel: rawIntel.sceneLabel,
+    shadowStrength: rawIntel.shadowStrength,
+    handwritingScore: rawIntel.handwritingScore,
+    needsOcrPreprocess: rawIntel.needsOcrPreprocess
+  };
+}
+
+/** 文档四角边缘检测（多假设 Oklab 区域 + 方向 Hough 直线 + 亚像素边缘吸附）。 */
 @Concurrent
 export function detectCornersTask(data: Uint8ClampedArray, width: number, height: number): QuadCorners {
   return EdgeDetector.detectCorners(data, width, height);
+}
+
+/** 文档四角边缘检测（返回四角坐标、置信度 0..1 与命中策略）。 */
+@Concurrent
+export function detectCornersDetailedTask(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number
+): QuadDetectionResult {
+  return EdgeDetector.detectCornersDetailed(data, width, height);
+}
+
+/** 对用户粗调后的裁剪框执行全分辨率亚像素梯度峰值磁吸微调。 */
+@Concurrent
+export function snapCornersTask(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  approxCorners: QuadCorners
+): QuadCorners {
+  return EdgeDetector.snapQuadToImageEdges(data, width, height, approxCorners);
+}
+
+/** 离线 OCR 自适应前置增强（仅在图像偏暗、低对比或存在阴影时去阴影与微锐化）。 */
+@Concurrent
+export function prepareOcrImageTask(src: RgbaImage): RgbaImage {
+  return ImageProcessor.prepareForOcr(src);
 }
 
 /**

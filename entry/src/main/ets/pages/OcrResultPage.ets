@@ -24,7 +24,7 @@ export struct OcrResultPage {
   @State isRecognizing: boolean = false;
   @State errorMessage: string = '';
   @State stats: OcrStats = { charCount: 0, lineCount: 0, nonSpaceCharCount: 0, cjkCount: 0 };
-  @State entities: ExtractedEntities = { phones: [], emails: [], urls: [], dates: [] };
+  @State entities: ExtractedEntities = { phones: [], emails: [], urls: [], dates: [], amounts: [] };
   @State suggestedTitle: string = '';
   private initTimer: number = -1;
   private disposed: boolean = false;
@@ -402,6 +402,7 @@ export struct OcrResultPage {
               })
 
             // Smart extracted chips
+            this.entityRow('金额', this.entities.amounts)
             this.entityRow('电话', this.entities.phones)
             this.entityRow('邮箱', this.entities.emails)
             this.entityRow('日期', this.entities.dates)

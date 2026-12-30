@@ -86,3 +86,16 @@ saturation
 sharpness
 fineAngle
 initialFilter
+confidence
+method
+recommendedFilter
+sceneType
+sceneLabel
+shadowStrength
+handwritingScore
+needsOcrPreprocess
+amounts
+addedDocs
+skippedDocs
+addedSignatures
+generatedPdf

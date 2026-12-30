@@ -10,10 +10,13 @@ export interface ExtractedEntities {
   emails: string[];
   urls: string[];
   dates: string[];
+  amounts: string[];
 }
 
 /**
  * Cleans and structures raw OCR text extracted by @kit.CoreVisionKit textRecognition.
+ * Preserves structured key-value rows, legal clause headers, and table columns while
+ * removing stray OCR spaces between Chinese characters and extracting actionable entities.
  */
 export class OcrFormatter {
   public static cleanAndFormat(rawText: string): string {
@@ -26,7 +29,7 @@ export class OcrFormatter {
     let buffer: string = '';
 
     for (let i = 0; i < rawLines.length; i++) {
-      const line: string = rawLines[i].trim();
+      const line: string = OcrFormatter.cleanOcrLine(rawLines[i]);
       if (line.length === 0) {
         if (buffer.length > 0) {
           merged.push(buffer);
@@ -40,10 +43,15 @@ export class OcrFormatter {
         continue;
       }
 
-      // Preserve line breaks after sentence terminators or bullet prefixes.
+      // Preserve line breaks after sentence terminators, key-value fields, clause headings, bullets, or tables.
       const prevEndedSentence: boolean = /[。！？.!?;；:：]$/.test(buffer);
-      const currIsBullet: boolean = /^([•\-*·]|(\d+[.、)）]))/.test(line);
-      if (prevEndedSentence || currIsBullet) {
+      const prevIsKeyValue: boolean = OcrFormatter.isStructuredKeyValueLine(buffer);
+      const prevIsTableRow: boolean = /\t|\s{3,}/.test(buffer);
+      const currIsBullet: boolean = /^([•\-*·▪■]|(\d+(?:\.\d+)*[.、)）])|(第[一二三四五六七八九十百千0-9]+[条章节款])|(（[一二三四五六七八九十0-9]+）))/.test(line);
+      const currIsKeyValue: boolean = OcrFormatter.isStructuredKeyValueLine(line);
+      const currIsTableRow: boolean = /\t|\s{3,}/.test(line);
+
+      if (prevEndedSentence || prevIsKeyValue || prevIsTableRow || currIsBullet || currIsKeyValue || currIsTableRow) {
         merged.push(buffer);
         buffer = line;
       } else {
@@ -58,6 +66,33 @@ export class OcrFormatter {
       merged.push(buffer);
     }
     return merged.join('\n\n');
+  }
+
+  /** Collapses stray OCR single-spaces between adjacent CJK characters while keeping English word spaces and multi-space table columns. */
+  private static cleanOcrLine(rawLine: string): string {
+    const trimmed: string = rawLine.trim();
+    if (trimmed.length === 0) {
+      return '';
+    }
+    let out: string = '';
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch: string = trimmed.charAt(i);
+      if (ch === ' ' && i > 0 && i + 1 < trimmed.length) {
+        const prev: string = trimmed.charAt(i - 1);
+        const next: string = trimmed.charAt(i + 1);
+        // Only remove a single stray space strictly between two CJK ideographs (preserve 2+ spaces for column separation).
+        if (OcrFormatter.isCjkIdeograph(prev) && OcrFormatter.isCjkIdeograph(next)) {
+          continue;
+        }
+      }
+      out += ch;
+    }
+    return out;
+  }
+
+  private static isStructuredKeyValueLine(line: string): boolean {
+    // Matches forms/contracts/invoices such as "甲方（出租方）：xxx", "发票号码：xxx", "日期: 2026-12-20"
+    return /^[^\s:：]{2,14}[（(]?[^\s:：]{0,8}[）)]?[:：]\s*\S+/.test(line);
   }
 
   public static computeStats(text: string): OcrStats {
@@ -87,7 +122,7 @@ export class OcrFormatter {
   public static extractEntities(text: string): ExtractedEntities {
     const phones: string[] = OcrFormatter.uniqueMatches(
       text,
-      /(?:(?:\+86|\b86)[\-\s]?|\b)1[3-9]\d{9}(?!\d)|\b\d{3,4}-\d{7,8}(?!\d)/g
+      /(?:(?:\+86|\b86)[\-\s]?|\b)1[3-9]\d(?:[\-\s]?\d{4}){2}(?!\d)|\b\d{3,4}-\d{7,8}(?!\d)/g
     );
     const emails: string[] = OcrFormatter.uniqueMatches(
       text,
@@ -101,7 +136,11 @@ export class OcrFormatter {
       text,
       /\b\d{4}(?:年\d{1,2}月\d{1,2}日?|[.\-/]\d{1,2}[.\-/]\d{1,2})(?!\d)/g
     );
-    return { phones, emails, urls, dates };
+    const amounts: string[] = OcrFormatter.uniqueMatches(
+      text,
+      /(?:[¥￥$]\s*\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|(?:[¥￥$]\s*\d+(?:\.\d{1,2})?)|(?:\b\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?\s*(?:万元|元|美元|RMB|CNY)))/g
+    );
+    return { phones, emails, urls, dates, amounts };
   }
 
   public static toMarkdown(title: string, pagesOcr: string[]): string {
@@ -189,6 +228,14 @@ export class OcrFormatter {
       }
     }
     return results;
+  }
+
+  private static isCjkIdeograph(ch: string): boolean {
+    if (ch.length === 0) {
+      return false;
+    }
+    const code: number = ch.charCodeAt(0);
+    return code >= 0x4E00 && code <= 0x9FFF;
   }
 
   private static isCjk(ch: string): boolean {

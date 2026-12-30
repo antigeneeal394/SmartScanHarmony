@@ -7,6 +7,17 @@ export interface RgbaImage {
   height: number;
 }
 
+export interface DocumentIntelligence {
+  tune: ImageTuneParams;
+  recommendedFilter: ScanFilterType;
+  /** 'handwritten_exam' | 'whiteboard' | 'heavy_shadow' | 'yellow_paper' | 'standard_doc' */
+  sceneType: string;
+  sceneLabel: string;
+  shadowStrength: number;
+  handwritingScore: number;
+  needsOcrPreprocess: boolean;
+}
+
 interface MorphBgGrid {
   r: Float32Array;
   g: Float32Array;
@@ -413,8 +424,9 @@ export class ImageProcessor {
 
   /**
    * Offline AI Auto-Deskew: estimates the clockwise correction angle (-15° ~ +15°)
-   * required to make tilted text lines strictly horizontal via horizontal projection energy.
-   * Returns 0 when already straight or when no clear text-line structure is detected.
+   * by fusing horizontal ink-line projection energy (optimal for paragraphs) with
+   * weighted Sobel gradient-orientation consensus (optimal for tables, invoices, forms, and sparse layouts).
+   * Returns 0 when already straight or when no clear structural alignment is detected.
    */
   public static detectSkewAngle(src: RgbaImage): number {
     const w: number = src.width;
@@ -446,7 +458,13 @@ export class ImageProcessor {
       }
     }
 
-    // Extract adaptive ink pixels in interior region (8%..92%) to avoid border edges.
+    // Cue 1: Weighted Sobel gradient-orientation histogram in [-15°, +15°] (0.5° resolution).
+    // Captures tilted table grids, forms, underlines, and sparse headings even when few ink dots exist.
+    const gradConsensus: number[] = ImageProcessor.detectSkewByGradientHistogram(gray, sw, sh);
+    const gradAngle: number = gradConsensus[0];
+    const gradRatio: number = gradConsensus[1];
+
+    // Cue 2: Adaptive-threshold ink horizontal projection energy in interior region (8%..92%).
     const rad: number = Math.max(5, Math.round(Math.min(sw, sh) * 0.045));
     const xMin: number = Math.floor(sw * 0.08);
     const xMax: number = Math.ceil(sw * 0.92);
@@ -478,54 +496,175 @@ export class ImageProcessor {
       }
     }
 
-    if (rawX.length < 60) {
+    let projAngle: number = 0;
+    let projGain: number = 1.0;
+    let zeroPeakRatio: number = 1.0;
+    if (rawX.length >= 60) {
+      const step: number = rawX.length > 3200 ? Math.ceil(rawX.length / 3200) : 1;
+      const ptsCount: number = Math.ceil(rawX.length / step);
+      const ptsX: Float32Array = new Float32Array(ptsCount);
+      const ptsY: Float32Array = new Float32Array(ptsCount);
+      let k: number = 0;
+      for (let i = 0; i < rawX.length; i += step) {
+        ptsX[k] = rawX[i];
+        ptsY[k] = rawY[i];
+        k++;
+      }
+
+      const maxR: number = Math.ceil(Math.hypot(sw, sh) * 0.5) + 4;
+      const bins: Int32Array = new Int32Array(maxR * 2 + 2);
+
+      const zeroScore: number = ImageProcessor.computeProjectionEnergy(ptsX, ptsY, k, 0, maxR, bins);
+      let bestAngle: number = 0;
+      let bestScore: number = zeroScore;
+      let sumCoarse: number = 0;
+      let cntCoarse: number = 0;
+
+      // Coarse search: -15° to +15° at 1.0° steps
+      for (let deg = -15; deg <= 15; deg += 1) {
+        const score: number = ImageProcessor.computeProjectionEnergy(ptsX, ptsY, k, deg, maxR, bins);
+        sumCoarse += score;
+        cntCoarse++;
+        if (score > bestScore) {
+          bestScore = score;
+          bestAngle = deg;
+        }
+      }
+
+      // Fine search around best coarse angle at 0.25° precision
+      const fineStart: number = Math.max(-15, bestAngle - 1.25);
+      const fineEnd: number = Math.min(15, bestAngle + 1.25);
+      for (let deg = fineStart; deg <= fineEnd + 0.001; deg += 0.25) {
+        const score: number = ImageProcessor.computeProjectionEnergy(ptsX, ptsY, k, deg, maxR, bins);
+        if (score > bestScore) {
+          bestScore = score;
+          bestAngle = deg;
+        }
+      }
+
+      projAngle = bestAngle;
+      projGain = zeroScore > 0 ? bestScore / zeroScore : 1.0;
+      const meanCoarse: number = cntCoarse > 0 ? sumCoarse / cntCoarse : zeroScore;
+      zeroPeakRatio = meanCoarse > 0 ? zeroScore / meanCoarse : 1.0;
+    }
+
+    // If horizontal text lines already form a clear peak right at 0° (e.g. straight or italic text),
+    // do not let slanted vertical glyph strokes trigger a false rotation.
+    if (rawX.length >= 60 && Math.abs(projAngle) < 0.75 && zeroPeakRatio >= 1.12) {
       return 0;
     }
 
-    // Cap sample count to ~3200 points so angle sweep stays ultra-fast (<5ms).
-    const step: number = rawX.length > 3200 ? Math.ceil(rawX.length / 3200) : 1;
-    const ptsCount: number = Math.ceil(rawX.length / step);
-    const ptsX: Float32Array = new Float32Array(ptsCount);
-    const ptsY: Float32Array = new Float32Array(ptsCount);
-    let k: number = 0;
-    for (let i = 0; i < rawX.length; i += step) {
-      ptsX[k] = rawX[i];
-      ptsY[k] = rawY[i];
-      k++;
+    const projValid: boolean = Math.abs(projAngle) >= 0.5 && projGain >= 1.04;
+    const gradValid: boolean = Math.abs(gradAngle) >= 0.5 && gradRatio >= 1.65;
+
+    if (projValid && gradValid) {
+      if (Math.abs(projAngle - gradAngle) <= 2.2) {
+        const fused: number = projAngle * 0.65 + gradAngle * 0.35;
+        return Math.round(fused * 2) / 2;
+      }
+      if (gradRatio > 2.6 && projGain < 1.12) {
+        return Math.round(gradAngle * 2) / 2;
+      }
+      return Math.round(projAngle * 2) / 2;
     }
+    if (projValid) {
+      return Math.round(projAngle * 2) / 2;
+    }
+    if (gradValid) {
+      return Math.round(gradAngle * 2) / 2;
+    }
+    return 0;
+  }
 
-    const maxR: number = Math.ceil(Math.hypot(sw, sh) * 0.5) + 4;
-    const bins: Int32Array = new Int32Array(maxR * 2 + 2);
+  /**
+   * Computes a weighted Sobel gradient-orientation histogram in [-15°, +15°] (step 0.5°).
+   * Weights horizontal baselines/rules 2x over vertical edges to stay robust on italic text.
+   * Returns [bestCorrectionAngleDeg, peakOverZeroRatio].
+   */
+  private static detectSkewByGradientHistogram(gray: Uint8Array, sw: number, sh: number): number[] {
+    const binCount: number = 61; // -15.0 .. +15.0 at 0.5 deg
+    const hist: Float32Array = new Float32Array(binCount);
+    const xMin: number = Math.max(2, Math.floor(sw * 0.08));
+    const xMax: number = Math.min(sw - 2, Math.ceil(sw * 0.92));
+    const yMin: number = Math.max(2, Math.floor(sh * 0.08));
+    const yMax: number = Math.min(sh - 2, Math.ceil(sh * 0.92));
+    const radToDeg: number = 180.0 / Math.PI;
+    let totalWeight: number = 0;
 
-    const zeroScore: number = ImageProcessor.computeProjectionEnergy(ptsX, ptsY, k, 0, maxR, bins);
-    let bestAngle: number = 0;
-    let bestScore: number = zeroScore;
-
-    // Coarse search: -15° to +15° at 1.0° steps
-    for (let deg = -15; deg <= 15; deg += 1) {
-      const score: number = ImageProcessor.computeProjectionEnergy(ptsX, ptsY, k, deg, maxR, bins);
-      if (score > bestScore) {
-        bestScore = score;
-        bestAngle = deg;
+    for (let y = yMin; y < yMax; y++) {
+      const rUp: number = (y - 1) * sw;
+      const rMid: number = y * sw;
+      const rDn: number = (y + 1) * sw;
+      for (let x = xMin; x < xMax; x++) {
+        const xm: number = x - 1;
+        const xp: number = x + 1;
+        const gx: number =
+          -gray[rUp + xm] + gray[rUp + xp] - 2 * gray[rMid + xm] + 2 * gray[rMid + xp] - gray[rDn + xm] + gray[rDn + xp];
+        const gy: number =
+          -gray[rUp + xm] - 2 * gray[rUp + x] - gray[rUp + xp] + gray[rDn + xm] + 2 * gray[rDn + x] + gray[rDn + xp];
+        const magSq: number = gx * gx + gy * gy;
+        if (magSq < 900) {
+          continue;
+        }
+        const mag: number = Math.sqrt(magSq);
+        const ax: number = Math.abs(gx);
+        const ay: number = Math.abs(gy);
+        let corrDeg: number = 999;
+        let axisWeight: number = 1.0;
+        if (ay > ax * 2.5) {
+          // Near-horizontal edge (text baseline or horizontal table rule): correction = atan2(gx, gy)
+          corrDeg = Math.atan2(gy >= 0 ? gx : -gx, ay) * radToDeg;
+          axisWeight = 2.0;
+        } else if (ax > ay * 2.5) {
+          // Near-vertical edge (vertical table column or page margin): correction = -atan2(gy, gx)
+          corrDeg = -Math.atan2(gx >= 0 ? gy : -gy, ax) * radToDeg;
+          axisWeight = 1.0;
+        }
+        if (corrDeg >= -15.0 && corrDeg <= 15.0) {
+          const wVal: number = mag * axisWeight;
+          const fIdx: number = (corrDeg + 15.0) * 2.0;
+          const b0: number = Math.floor(fIdx);
+          const frac: number = fIdx - b0;
+          if (b0 >= 0 && b0 < binCount) {
+            hist[b0] += wVal * (1.0 - frac);
+          }
+          if (b0 + 1 >= 0 && b0 + 1 < binCount) {
+            hist[b0 + 1] += wVal * frac;
+          }
+          totalWeight += wVal;
+        }
       }
     }
 
-    // Fine search around best coarse angle at 0.25° precision
-    const fineStart: number = Math.max(-15, bestAngle - 1.25);
-    const fineEnd: number = Math.min(15, bestAngle + 1.25);
-    for (let deg = fineStart; deg <= fineEnd + 0.001; deg += 0.25) {
-      const score: number = ImageProcessor.computeProjectionEnergy(ptsX, ptsY, k, deg, maxR, bins);
-      if (score > bestScore) {
-        bestScore = score;
-        bestAngle = deg;
+    if (totalWeight < 2400) {
+      return [0, 1.0];
+    }
+
+    // 3-bin triangular smooth to suppress discretization jitter.
+    const smooth: Float32Array = new Float32Array(binCount);
+    for (let i = 0; i < binCount; i++) {
+      const l: number = i > 0 ? hist[i - 1] : hist[i];
+      const r: number = i + 1 < binCount ? hist[i + 1] : hist[i];
+      smooth[i] = l * 0.25 + hist[i] * 0.5 + r * 0.25;
+    }
+
+    let bestBin: number = 30;
+    let bestVal: number = smooth[30];
+    for (let i = 0; i < binCount; i++) {
+      if (smooth[i] > bestVal) {
+        bestVal = smooth[i];
+        bestBin = i;
       }
     }
 
-    // Require clear energy gain over 0° to prevent false tilt on straight or non-text images.
-    if (Math.abs(bestAngle) < 0.5 || bestScore < zeroScore * 1.04) {
-      return 0;
+    const zeroVal: number = Math.max(1e-3, smooth[30]);
+    const meanVal: number = totalWeight / binCount;
+    const ratioZero: number = bestVal / zeroVal;
+    const ratioMean: number = bestVal / Math.max(1e-3, meanVal);
+    if (ratioMean < 3.0) {
+      return [0, 1.0];
     }
-    return Math.round(bestAngle * 2) / 2;
+    return [-15.0 + bestBin * 0.5, ratioZero];
   }
 
   private static computeProjectionEnergy(
@@ -1598,10 +1737,203 @@ export class ImageProcessor {
     // 5. Auto sharpness: keep text strokes crisp.
     tune.sharpness = dynamicSpan < 140 ? 40 : 24;
 
-    // 6. Auto deskew angle from text-line projection profile.
+    // 6. Auto deskew angle from hybrid projection + gradient orientation consensus.
     tune.fineAngle = ImageProcessor.detectSkewAngle(src);
 
     return tune;
+  }
+
+  /**
+   * 离线 AI 文档场景智能识别与增强推荐（零云端、端侧 <15ms）：
+   * 基于 4x4 空间分块光照场差异（阴影强度）、纸面白平衡色偏、黑字/蓝红手写笔迹色度占比与背景灰阶，
+   * 自动识别「手写试卷 / 会议白板 / 阴影不均文档 / 泛黄暖光纸张 / 标准文档」并推荐最佳滤镜与参数。
+   */
+  public static analyzeDocumentIntelligence(src: RgbaImage): DocumentIntelligence {
+    const baseTune: ImageTuneParams = ImageProcessor.analyzeAutoEnhance(src);
+    const w: number = src.width;
+    const h: number = src.height;
+    if (w < 24 || h < 24 || src.data.length < w * h * 4) {
+      return {
+        tune: baseTune,
+        recommendedFilter: ScanFilterType.ENHANCED,
+        sceneType: 'standard_doc',
+        sceneLabel: '标准文档',
+        shadowStrength: 0,
+        handwritingScore: 0,
+        needsOcrPreprocess: false
+      };
+    }
+
+    const s: Uint8ClampedArray = src.data;
+    const totalPixels: number = w * h;
+    const step: number = Math.max(1, Math.floor(totalPixels / 6000));
+    const hist: Int32Array = new Int32Array(256);
+    let sampled: number = 0;
+
+    // 4x4 spatial grid paper brightness estimation (88th percentile proxy via bright-top mean per tile)
+    const gridN: number = 4;
+    const tileBuckets: number[][] = [];
+    for (let i = 0; i < gridN * gridN; i++) {
+      tileBuckets.push([]);
+    }
+
+    for (let p = 0; p < totalPixels; p += step) {
+      const i: number = p * 4;
+      const lum: number = Math.round(0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2]);
+      const cl: number = lum < 0 ? 0 : (lum > 255 ? 255 : lum);
+      hist[cl]++;
+      sampled++;
+
+      const py: number = Math.floor(p / w);
+      const px: number = p - py * w;
+      const gx: number = Math.min(gridN - 1, Math.floor((px * gridN) / w));
+      const gy: number = Math.min(gridN - 1, Math.floor((py * gridN) / h));
+      tileBuckets[gy * gridN + gx].push(cl);
+    }
+
+    const p5: number = ImageProcessor.percentileFromHist(hist, sampled, 0.05);
+    const p80: number = ImageProcessor.percentileFromHist(hist, sampled, 0.80);
+    const p92: number = ImageProcessor.percentileFromHist(hist, sampled, 0.92);
+    const dynamicSpan: number = p92 - p5;
+
+    let minBlockBg: number = 255;
+    let maxBlockBg: number = 0;
+    for (let b = 0; b < tileBuckets.length; b++) {
+      const arr: number[] = tileBuckets[b];
+      if (arr.length < 10) {
+        continue;
+      }
+      arr.sort((a: number, c: number): number => a - c);
+      const bgVal: number = arr[Math.min(arr.length - 1, Math.floor(arr.length * 0.88))];
+      if (bgVal < minBlockBg) {
+        minBlockBg = bgVal;
+      }
+      if (bgVal > maxBlockBg) {
+        maxBlockBg = bgVal;
+      }
+    }
+    const shadowSpan: number = maxBlockBg > minBlockBg ? maxBlockBg - minBlockBg : 0;
+    const shadowStrength: number = Math.max(0, Math.min(1, (shadowSpan - 14) / 62));
+
+    // Paper highlight white-balance
+    let hiR: number = 0;
+    let hiG: number = 0;
+    let hiB: number = 0;
+    let hiCnt: number = 0;
+    for (let p = 0; p < totalPixels; p += step) {
+      const i: number = p * 4;
+      const lum: number = 0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2];
+      if (lum >= p80 && lum <= 253) {
+        hiR += s[i];
+        hiG += s[i + 1];
+        hiB += s[i + 2];
+        hiCnt++;
+      }
+    }
+    let wbR: number = 1;
+    let wbG: number = 1;
+    let wbB: number = 1;
+    let rbDiff: number = 0;
+    if (hiCnt > 0) {
+      const avgR: number = Math.max(40, hiR / hiCnt);
+      const avgG: number = Math.max(40, hiG / hiCnt);
+      const avgB: number = Math.max(40, hiB / hiCnt);
+      const avgLum: number = 0.299 * avgR + 0.587 * avgG + 0.114 * avgB;
+      wbR = avgLum / avgR;
+      wbG = avgLum / avgG;
+      wbB = avgLum / avgB;
+      rbDiff = avgR - avgB;
+    }
+
+    // Ink & pen chroma classification after paper white balance
+    let darkNeutral: number = 0;
+    let bluePen: number = 0;
+    let redPen: number = 0;
+    let vividMarker: number = 0;
+    for (let p = 0; p < totalPixels; p += step) {
+      const i: number = p * 4;
+      const nr: number = Math.min(255, s[i] * wbR);
+      const ng: number = Math.min(255, s[i + 1] * wbG);
+      const nb: number = Math.min(255, s[i + 2] * wbB);
+      const lum: number = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+      const cMax: number = Math.max(nr, Math.max(ng, nb));
+      const cMin: number = Math.min(nr, Math.min(ng, nb));
+      const chroma: number = cMax - cMin;
+
+      if (lum < 110 && chroma < 24) {
+        darkNeutral++;
+      }
+      if (nb - nr > 28 && nb - ng > 12 && nb > 75 && lum < 215) {
+        bluePen++;
+      }
+      if (nr - nb > 38 && nr - ng > 26 && nr > 95 && lum < 215) {
+        redPen++;
+      }
+      if (chroma > 36 && lum < 225) {
+        vividMarker++;
+      }
+    }
+
+    const invSampled: number = sampled > 0 ? 1.0 / sampled : 0;
+    const darkRatio: number = darkNeutral * invSampled;
+    const blueRatio: number = bluePen * invSampled;
+    const redRatio: number = redPen * invSampled;
+    const vividRatio: number = vividMarker * invSampled;
+    const handwritingScore: number = Math.max(0, Math.min(1, (blueRatio * 140 + redRatio * 55)));
+
+    let recommendedFilter: ScanFilterType = ScanFilterType.ENHANCED;
+    let sceneType: string = 'standard_doc';
+    let sceneLabel: string = '标准文档';
+
+    // 1) Glossy mid-gray/cool whiteboard with saturated markers
+    if (p80 >= 150 && p80 <= 218 && rbDiff <= 8 && shadowSpan < 40 && vividRatio >= 0.008 && darkRatio < 0.065) {
+      recommendedFilter = ScanFilterType.WHITEBOARD;
+      sceneType = 'whiteboard';
+      sceneLabel = '会议白板/PPT';
+    } else if (p80 >= 180 && darkRatio >= 0.004 && blueRatio >= 0.003 && blueRatio < 0.35) {
+      // 2) Printed paper with clear blue handwritten answers (+ optional red grading)
+      recommendedFilter = ScanFilterType.REMOVE_HANDWRITING;
+      sceneType = 'handwritten_exam';
+      sceneLabel = '手写试卷/批注';
+    } else if (shadowStrength >= 0.42) {
+      // 3) Strong uneven lighting or cast desk shadow
+      recommendedFilter = ScanFilterType.DE_SHADOW;
+      sceneType = 'heavy_shadow';
+      sceneLabel = '阴影不均文档';
+    } else if (rbDiff >= 18 && p92 >= 160) {
+      // 4) Warm incandescent light or yellowed paper
+      recommendedFilter = ScanFilterType.DE_SHADOW;
+      sceneType = 'yellow_paper';
+      sceneLabel = '泛黄暖光纸张';
+    }
+
+    const needsOcrPreprocess: boolean = p92 < 198 || dynamicSpan < 115 || shadowStrength >= 0.42 || rbDiff >= 20;
+
+    return {
+      tune: baseTune,
+      recommendedFilter: recommendedFilter,
+      sceneType: sceneType,
+      sceneLabel: sceneLabel,
+      shadowStrength: shadowStrength,
+      handwritingScore: handwritingScore,
+      needsOcrPreprocess: needsOcrPreprocess
+    };
+  }
+
+  /**
+   * 离线 OCR 自适应前置增强：仅在检测到图像偏暗、低对比或存在明显阴影时启用去阴影与保边锐化，
+   * 提升端侧文字识别准确率；若图像本身已清晰则零开销直接返回。
+   */
+  public static prepareForOcr(src: RgbaImage): RgbaImage {
+    if (src.width < 32 || src.height < 32 || src.data.length < src.width * src.height * 4) {
+      return src;
+    }
+    const intel: DocumentIntelligence = ImageProcessor.analyzeDocumentIntelligence(src);
+    if (!intel.needsOcrPreprocess) {
+      return src;
+    }
+    const cleaned: RgbaImage = ImageProcessor.applyDeShadow(src, false);
+    return ImageProcessor.applyUnsharpMask(cleaned, 0.25, 4);
   }
 
   private static percentileFromHist(hist: Int32Array, total: number, ratio: number): number {
