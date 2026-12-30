@@ -151,6 +151,9 @@ export class ImageIOService {
       );
       await fileIo.write(file.fd, data);
       return targetPath;
+    } catch (err) {
+      Logger.error('ImageIOService', `saveRgbaAsJpeg failed: ${JSON.stringify(err)}`);
+      throw new Error('保存扫描图片失败');
     } finally {
       if (file !== null) {
         try {
@@ -224,6 +227,9 @@ export class ImageIOService {
         width: pmInfo.size.width,
         height: pmInfo.size.height
       };
+    } catch (err) {
+      Logger.error('ImageIOService', `recompressToJpegFile failed: ${JSON.stringify(err)}`);
+      throw new Error('图像重压缩失败');
     } finally {
       if (file !== null) {
         try {
@@ -263,8 +269,13 @@ export class ImageIOService {
 
   /** 直接对已解码的缩略 RGBA 执行边缘检测，避免同一张图重复磁盘解码。 */
   public static async detectCornersFromRgba(preview: RgbaImage): Promise<QuadCorners> {
-    const result: Object = await taskpool.execute(detectCornersTask, preview.data, preview.width, preview.height);
-    return result as QuadCorners;
+    try {
+      const result: Object = await taskpool.execute(detectCornersTask, preview.data, preview.width, preview.height);
+      return result as QuadCorners;
+    } catch (err) {
+      Logger.error('ImageIOService', `detectCornersFromRgba failed: ${JSON.stringify(err)}`);
+      throw new Error('文档边缘检测失败');
+    }
   }
 
   /**
@@ -333,18 +344,23 @@ export class ImageIOService {
     filter: ScanFilterType,
     fineAngle: number
   ): Promise<RgbaImage> {
-    const task: taskpool.Task = new taskpool.Task(
-      renderBaseStageTask,
-      src,
-      corners,
-      rotation,
-      filter,
-      760,
-      fineAngle
-    );
-    task.setTransferList([]);
-    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
-    return result as RgbaImage;
+    try {
+      const task: taskpool.Task = new taskpool.Task(
+        renderBaseStageTask,
+        src,
+        corners,
+        rotation,
+        filter,
+        760,
+        fineAngle
+      );
+      task.setTransferList([]);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      return result as RgbaImage;
+    } catch (err) {
+      Logger.error('ImageIOService', `renderFilterBaseFromRgba failed: ${JSON.stringify(err)}`);
+      throw new Error('滤镜预览渲染失败');
+    }
   }
 
   /**
@@ -364,10 +380,15 @@ export class ImageIOService {
     if (!needsColorTune) {
       return await ImageIOService.rgbaToPixelMap(base);
     }
-    const task: taskpool.Task = new taskpool.Task(applyColorTuneTask, base, tune);
-    task.setTransferList([]);
-    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
-    return await ImageIOService.rgbaToPixelMap(result as RgbaImage);
+    try {
+      const task: taskpool.Task = new taskpool.Task(applyColorTuneTask, base, tune);
+      task.setTransferList([]);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      return await ImageIOService.rgbaToPixelMap(result as RgbaImage);
+    } catch (err) {
+      Logger.error('ImageIOService', `renderColorTunePreviewFromRgba failed: ${JSON.stringify(err)}`);
+      throw new Error('调色预览渲染失败');
+    }
   }
 
   /**
@@ -380,17 +401,22 @@ export class ImageIOService {
     rotation: number,
     filter: ScanFilterType
   ): Promise<ImageTuneParams> {
-    const task: taskpool.Task = new taskpool.Task(
-      analyzeAutoEnhanceTask,
-      src,
-      corners,
-      rotation,
-      filter,
-      640
-    );
-    task.setTransferList([]);
-    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
-    return result as ImageTuneParams;
+    try {
+      const task: taskpool.Task = new taskpool.Task(
+        analyzeAutoEnhanceTask,
+        src,
+        corners,
+        rotation,
+        filter,
+        640
+      );
+      task.setTransferList([]);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      return result as ImageTuneParams;
+    } catch (err) {
+      Logger.error('ImageIOService', `analyzeAutoEnhanceFromRgba failed: ${JSON.stringify(err)}`);
+      throw new Error('离线 AI 图像分析失败');
+    }
   }
 
   /** 将手写签名、涂白擦除、隐私马赛克永久合成至扫描页（TaskPool 子线程执行）。 */
@@ -401,9 +427,15 @@ export class ImageIOService {
     quality: number = AppConstants.DEFAULT_JPEG_QUALITY
   ): Promise<ProcessedScanOutput> {
     const src: RgbaImage = await ImageIOService.decodeToRgba(sourcePath, AppConstants.MAX_PROCESSING_SIDE);
-    const task: taskpool.Task = new taskpool.Task(applyAnnotationsTask, src, brushOps, signatures);
-    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
-    const annotated: RgbaImage = result as RgbaImage;
+    let annotated: RgbaImage;
+    try {
+      const task: taskpool.Task = new taskpool.Task(applyAnnotationsTask, src, brushOps, signatures);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      annotated = result as RgbaImage;
+    } catch (err) {
+      Logger.error('ImageIOService', `applyAnnotationsAndSave task failed: ${JSON.stringify(err)}`);
+      throw new Error('批注合成失败');
+    }
     const outPath: string = StorageService.buildScanFilePath(`${generateId('annot')}.jpg`);
     await ImageIOService.saveRgbaAsJpeg(annotated, outPath, quality);
     return {
@@ -416,8 +448,13 @@ export class ImageIOService {
   /** 检测摊开书页的中缝位置比例（0.35 ~ 0.65）。 */
   public static async detectBookGutter(filePath: string): Promise<number> {
     const preview: RgbaImage = await ImageIOService.decodeToRgba(filePath, 480);
-    const result: Object = await taskpool.execute(detectBookGutterTask, preview);
-    return result as number;
+    try {
+      const result: Object = await taskpool.execute(detectBookGutterTask, preview);
+      return result as number;
+    } catch (err) {
+      Logger.error('ImageIOService', `detectBookGutter failed: ${JSON.stringify(err)}`);
+      throw new Error('书页中缝检测失败');
+    }
   }
 
   /** 将摊开双页按中缝拆分为左右两页并分别保存。 */
@@ -429,9 +466,15 @@ export class ImageIOService {
     quality: number = AppConstants.DEFAULT_JPEG_QUALITY
   ): Promise<ProcessedScanOutput[]> {
     const src: RgbaImage = await ImageIOService.decodeToRgba(filePath, 2200);
-    const task: taskpool.Task = new taskpool.Task(splitBookSpreadTask, src, splitRatio, filter, brightenSpine);
-    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
-    const halves: RgbaImage[] = result as RgbaImage[];
+    let halves: RgbaImage[];
+    try {
+      const task: taskpool.Task = new taskpool.Task(splitBookSpreadTask, src, splitRatio, filter, brightenSpine);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      halves = result as RgbaImage[];
+    } catch (err) {
+      Logger.error('ImageIOService', `splitBookSpreadAndSave task failed: ${JSON.stringify(err)}`);
+      throw new Error('书页拆分失败');
+    }
     const outputs: ProcessedScanOutput[] = [];
     for (let i = 0; i < halves.length; i++) {
       const sideTag: string = i === 0 ? 'book_l' : 'book_r';
@@ -459,9 +502,15 @@ export class ImageIOService {
       decoded.push(await ImageIOService.decodeToRgba(imagePaths[i], perPageMaxSide));
     }
     const targetWidth: number = imagePaths.length > 6 ? 860 : 1080;
-    const task: taskpool.Task = new taskpool.Task(stitchLongImageTask, decoded, targetWidth, 16);
-    const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
-    const stitched: RgbaImage = result as RgbaImage;
+    let stitched: RgbaImage;
+    try {
+      const task: taskpool.Task = new taskpool.Task(stitchLongImageTask, decoded, targetWidth, 16);
+      const result: Object = await taskpool.execute(task, taskpool.Priority.HIGH);
+      stitched = result as RgbaImage;
+    } catch (err) {
+      Logger.error('ImageIOService', `stitchPagesToLongImage task failed: ${JSON.stringify(err)}`);
+      throw new Error('拼接长图失败');
+    }
     await ImageIOService.saveRgbaAsJpeg(stitched, targetPath, quality);
     return {
       processedPath: targetPath,
@@ -484,20 +533,25 @@ export class ImageIOService {
     priority: taskpool.Priority,
     keepSourceBuffer: boolean = false
   ): Promise<RgbaImage> {
-    const task: taskpool.Task = new taskpool.Task(
-      processScanPipelineTask,
-      src,
-      corners,
-      rotation,
-      filter,
-      maxSide,
-      tune
-    );
-    if (keepSourceBuffer) {
-      task.setTransferList([]);
+    try {
+      const task: taskpool.Task = new taskpool.Task(
+        processScanPipelineTask,
+        src,
+        corners,
+        rotation,
+        filter,
+        maxSide,
+        tune
+      );
+      if (keepSourceBuffer) {
+        task.setTransferList([]);
+      }
+      const result: Object = await taskpool.execute(task, priority);
+      return result as RgbaImage;
+    } catch (err) {
+      Logger.error('ImageIOService', `runPipeline failed: ${JSON.stringify(err)}`);
+      throw new Error('图像处理管线执行失败');
     }
-    const result: Object = await taskpool.execute(task, priority);
-    return result as RgbaImage;
   }
 
   /**
@@ -517,8 +571,14 @@ export class ImageIOService {
     if (backPath.length > 0) {
       backImg = await ImageIOService.decodeToRgba(backPath, 960);
     }
-    const result: Object = await taskpool.execute(composeIdCardTask, frontImg, backImg, 1240, applyWatermarkLines, filter);
-    const sheet: RgbaImage = result as RgbaImage;
+    let sheet: RgbaImage;
+    try {
+      const result: Object = await taskpool.execute(composeIdCardTask, frontImg, backImg, 1240, applyWatermarkLines, filter);
+      sheet = result as RgbaImage;
+    } catch (err) {
+      Logger.error('ImageIOService', `composeIdCardSheet task failed: ${JSON.stringify(err)}`);
+      throw new Error('证件拼版合成失败');
+    }
     const outPath: string = StorageService.buildScanFilePath(`${generateId('idcard')}.jpg`);
     await ImageIOService.saveRgbaAsJpeg(sheet, outPath, 92);
     return {

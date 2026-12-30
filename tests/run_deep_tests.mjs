@@ -580,6 +580,7 @@ function runLayer2StaticAudit() {
       if (/\bpromptAction\.show(Toast|Dialog)\b/.test(content)) violations.push(`${rel}: legacy promptAction`);
       if (/:\s*any\b|\bas\s+any\b/.test(content)) violations.push(`${rel}: explicit any`);
       if (/\.fill\(\$r\(/.test(content)) violations.push(`${rel}: SDK-26 .fill() on resource`);
+      if (/\.onDisappear\s*\(/.test(content)) violations.push(`${rel}: wrong ArkUI casing .onDisappear (must be .onDisAppear)`);
     }
     assert.deepEqual(violations, [], `API/ArkTS violations: ${violations.join('; ')}`);
   });

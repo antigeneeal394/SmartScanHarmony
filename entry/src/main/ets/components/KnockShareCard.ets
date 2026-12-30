@@ -40,7 +40,7 @@ export struct KnockShareCard {
         this.visible = true;
         this.syncAnim();
       })
-      .onDisappear(() => {
+      .onDisAppear(() => {
         this.visible = false;
         this.nudged = false;
       })

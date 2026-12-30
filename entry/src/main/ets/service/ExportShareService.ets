@@ -60,7 +60,13 @@ export class ExportShareService {
     options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
     options.maxSelectNumber = maxCount;
     const photoPicker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker();
-    const result: photoAccessHelper.PhotoSelectResult = await photoPicker.select(options);
+    let result: photoAccessHelper.PhotoSelectResult;
+    try {
+      result = await photoPicker.select(options);
+    } catch (err) {
+      Logger.error('ExportShareService', `photoPicker.select failed: ${JSON.stringify(err)}`);
+      throw new Error('打开系统图库失败');
+    }
     const savedPaths: string[] = [];
     for (let i = 0; i < result.photoUris.length; i++) {
       const uri: string = result.photoUris[i];
@@ -133,6 +139,9 @@ export class ExportShareService {
         pageCount: doc.pages.length,
         compression: compression
       };
+    } catch (err) {
+      Logger.error('ExportShareService', `generateDocumentPdf failed: ${JSON.stringify(err)}`);
+      throw new Error('生成 PDF 文档失败');
     } finally {
       for (let i = 0; i < tempFiles.length; i++) {
         StorageService.deleteFileSafe(tempFiles[i]);
@@ -183,7 +192,13 @@ export class ExportShareService {
     saveOptions.newFileNames = [suggestedFileName];
     saveOptions.fileSuffixChoices = suffixChoices;
     const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
-    const uris: string[] = await docPicker.save(saveOptions);
+    let uris: string[];
+    try {
+      uris = await docPicker.save(saveOptions);
+    } catch (err) {
+      Logger.error('ExportShareService', `docPicker.save failed: ${JSON.stringify(err)}`);
+      throw new Error('打开文件保存选择器失败');
+    }
     if (!uris || uris.length === 0) {
       return false;
     }
@@ -198,6 +213,9 @@ export class ExportShareService {
       );
       await fileIo.copyFile(src.fd, dst.fd);
       return true;
+    } catch (err) {
+      Logger.error('ExportShareService', `saveFileToUserDirectory copy failed: ${JSON.stringify(err)}`);
+      throw new Error('保存文件到系统目录失败');
     } finally {
       if (src !== null) {
         try {
@@ -230,17 +248,22 @@ export class ExportShareService {
     if (!ExportShareService.checkCap(SYSTEM_SHARE_SYSCAP)) {
       throw new Error('当前设备不支持系统分享面板');
     }
-    const payload: KnockSharePayload = {
-      filePath: sandboxPath,
-      isPdf: isPdf,
-      thumbnailPath: thumbnailPath !== undefined ? thumbnailPath : (isPdf ? '' : sandboxPath)
-    };
-    const shareData: systemShare.SharedData = KnockShareService.buildFileSharedData(payload, title);
-    const controller: systemShare.ShareController = new systemShare.ShareController(shareData);
-    await controller.show(context, {
-      previewMode: isPdf ? systemShare.SharePreviewMode.DEFAULT : systemShare.SharePreviewMode.DETAIL,
-      selectionMode: systemShare.SelectionMode.SINGLE
-    });
+    try {
+      const payload: KnockSharePayload = {
+        filePath: sandboxPath,
+        isPdf: isPdf,
+        thumbnailPath: thumbnailPath !== undefined ? thumbnailPath : (isPdf ? '' : sandboxPath)
+      };
+      const shareData: systemShare.SharedData = KnockShareService.buildFileSharedData(payload, title);
+      const controller: systemShare.ShareController = new systemShare.ShareController(shareData);
+      await controller.show(context, {
+        previewMode: isPdf ? systemShare.SharePreviewMode.DEFAULT : systemShare.SharePreviewMode.DETAIL,
+        selectionMode: systemShare.SelectionMode.SINGLE
+      });
+    } catch (err) {
+      Logger.error('ExportShareService', `shareSandboxFile failed: ${JSON.stringify(err)}`);
+      throw new Error('拉起系统分享面板失败');
+    }
   }
 
   public static async sharePlainText(
@@ -251,16 +274,21 @@ export class ExportShareService {
     if (!ExportShareService.checkCap(SYSTEM_SHARE_SYSCAP)) {
       throw new Error('当前设备不支持系统分享面板');
     }
-    const shareData: systemShare.SharedData = new systemShare.SharedData({
-      utd: utd.UniformDataType.PLAIN_TEXT,
-      content: content,
-      title: title
-    });
-    const controller: systemShare.ShareController = new systemShare.ShareController(shareData);
-    await controller.show(context, {
-      previewMode: systemShare.SharePreviewMode.DEFAULT,
-      selectionMode: systemShare.SelectionMode.SINGLE
-    });
+    try {
+      const shareData: systemShare.SharedData = new systemShare.SharedData({
+        utd: utd.UniformDataType.PLAIN_TEXT,
+        content: content,
+        title: title
+      });
+      const controller: systemShare.ShareController = new systemShare.ShareController(shareData);
+      await controller.show(context, {
+        previewMode: systemShare.SharePreviewMode.DEFAULT,
+        selectionMode: systemShare.SelectionMode.SINGLE
+      });
+    } catch (err) {
+      Logger.error('ExportShareService', `sharePlainText failed: ${JSON.stringify(err)}`);
+      throw new Error('拉起文本分享面板失败');
+    }
   }
 
   public static async copyTextToClipboard(text: string): Promise<void> {
