@@ -472,7 +472,7 @@ export struct SettingsPage {
         this.sectionTitle('关于')
         Column({ space: 6 }) {
           Row() {
-            Text('智扫扫描 SmartScan').fontSize(15).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
+            Text('智能扫描王 SmartScan').fontSize(15).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
             Blank()
             Text('v1.0.0').fontSize(13).fontColor($r('app.color.ink_tertiary'))
           }.width('100%')

@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "智扫扫描主模块：文档扫描、透视矫正、滤镜增强、OCR 文字识别与 PDF 导出"
+      "value": "智能扫描王主模块：文档扫描、透视矫正、滤镜增强、OCR 文字识别与 PDF 导出"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "智扫扫描入口"
+      "value": "智能扫描王入口"
     },
     {
       "name": "EntryAbility_label",
-      "value": "智扫扫描"
+      "value": "智能扫描王"
     },
     {
       "name": "tab_docs",
@@ -38,7 +38,7 @@
     },
     {
       "name": "privacy_dialog_title",
-      "value": "欢迎使用智扫扫描"
+      "value": "欢迎使用智能扫描王"
     },
     {
       "name": "privacy_dialog_summary",

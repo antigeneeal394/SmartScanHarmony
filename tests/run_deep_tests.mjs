@@ -1076,7 +1076,7 @@ async function runLayer3ServiceIntegration(outRoot, tmpDir) {
         listFileSync: (p) => fs.readdirSync(p),
         listFile: async (p) => fs.readdirSync(p)
       },
-      fileUri: { getUriFromPath: (p) => 'file://com.smartscan.harmony' + p }
+      fileUri: { getUriFromPath: (p) => 'file://com.antigeneeal.smartscan' + p }
     },
     '@kit.ArkData': {
       preferences: {

@@ -126,7 +126,7 @@ struct Index {
     UiFeedback.showConfirmDialog(
       this.getUIContext(),
       '温馨提示',
-      '智扫扫描需要您同意《隐私政策》后才能提供扫描服务。所有图片与识别文字仅在本机处理，不会上传至任何服务器。',
+      '智能扫描王需要您同意《隐私政策》后才能提供扫描服务。所有图片与识别文字仅在本机处理，不会上传至任何服务器。',
       '退出应用',
       '再次查看',
       false,
@@ -401,7 +401,7 @@ struct Index {
               .width(36)
               .height(36)
               .color($r('app.color.brand_primary'))
-            Text(this.privacyPending ? '' : '正在初始化智扫扫描...')
+            Text(this.privacyPending ? '' : '正在初始化智能扫描王...')
               .fontSize(13)
               .fontColor($r('app.color.ink_secondary'))
           }

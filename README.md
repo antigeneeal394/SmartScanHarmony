@@ -1,4 +1,4 @@
-# 智扫扫描（SmartScan）— HarmonyOS 5.0+ 原生文档扫描应用
+# 智能扫描王（SmartScan）— HarmonyOS 5.0+ 原生文档扫描应用
 
 面向 **HarmonyOS 5.0+（API 12）** Stage 模型开发的类「全能扫描王」原生 ArkTS + ArkUI 应用，融合华为 **Vision Kit**、**Core Vision Kit**、**Image Kit**、**Share Kit** 与零依赖纯 ArkTS 算法引擎（透视矫正、自适应二值化、去阴影、PDF 1.4 生成）。
 

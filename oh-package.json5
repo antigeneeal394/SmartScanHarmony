@@ -2,7 +2,7 @@
   "modelVersion": "5.0.0",
   "name": "smartscanharmony",
   "version": "1.0.0",
-  "description": "智扫扫描 - 适配 HarmonyOS 5.0+ 的原生文档扫描与 OCR 应用",
+  "description": "智能扫描王 - 适配 HarmonyOS 5.0+ 的原生文档扫描与 OCR 应用",
   "main": "",
   "author": "SmartScan",
   "license": "Apache-2.0",

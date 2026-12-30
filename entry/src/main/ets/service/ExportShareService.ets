@@ -125,7 +125,7 @@ export class ExportShareService {
         marginPt: 18,
         watermarkText: settings.watermarkText,
         includePageNumbers: settings.includePageNumbers,
-        author: '智扫扫描 SmartScan'
+        author: '智能扫描王 SmartScan'
       };
       const cleanedTitle: string = doc.title.replace(/[\\/:*?"<>|]/g, '_').trim().substring(0, 64);
       const safeTitle: string = cleanedTitle.length > 0 ? cleanedTitle : 'scan';

@@ -510,7 +510,7 @@ export struct DocumentsHomePage {
       // Header bar
       Row({ space: 8 }) {
         Column({ space: 2 }) {
-          Text('智扫扫描')
+          Text('智能扫描王')
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.ink_primary'))

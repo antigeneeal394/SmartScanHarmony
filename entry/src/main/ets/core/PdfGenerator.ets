@@ -275,7 +275,7 @@ export class PdfGenerator {
   private static buildInfoObject(title: string, author: string): Uint8Array {
     const titleHex: string = PdfGenerator.toUtf16BeHex(title);
     const authorHex: string = PdfGenerator.toUtf16BeHex(author);
-    const creatorHex: string = PdfGenerator.toUtf16BeHex('智扫扫描 SmartScan');
+    const creatorHex: string = PdfGenerator.toUtf16BeHex('智能扫描王 SmartScan');
     const now: Date = new Date();
     const dateStr: string =
       `D:${now.getUTCFullYear()}` +

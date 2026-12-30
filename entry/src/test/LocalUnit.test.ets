@@ -81,9 +81,9 @@ export default function localUnitTest(): void {
     });
 
     it('formats OCR paragraphs, extracts entities, and suggests clean title', 0, () => {
-      const raw: string = '第 1 页\n2026-12-28\n1. 会议纪要：研发评审\n你好世界\n欢迎使用智扫扫描。\n联系电话 13812345678\n邮箱 test@example.com';
+      const raw: string = '第 1 页\n2026-12-28\n1. 会议纪要：研发评审\n你好世界\n欢迎使用智能扫描王。\n联系电话 13812345678\n邮箱 test@example.com';
       const cleaned = OcrFormatter.cleanAndFormat(raw);
-      expect(cleaned.includes('你好世界欢迎使用智扫扫描。')).assertTrue();
+      expect(cleaned.includes('你好世界欢迎使用智能扫描王。')).assertTrue();
       const entities = OcrFormatter.extractEntities(cleaned);
       expect(entities.phones.length).assertEqual(1);
       expect(entities.emails.length).assertEqual(1);
